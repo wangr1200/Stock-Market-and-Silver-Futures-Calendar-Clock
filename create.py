@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QVBoxLayout,
 from PyQt5.QtCore import Qt, QTimer, QPoint, QDate, QRect, QRectF, pyqtSignal, QObject, QSettings, QThread, pyqtSlot
 from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QPainter, QIcon, QPixmap, QPen, QPolygon, QPainterPath, QLinearGradient, QFont
 from PyQt5.QtCore import QUrl
-from PyQt5.QtGui import QCloseEvent
+from PyQt5.QtGui import QCloseEvent, QCursor
 
 CONFIG_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
 if not os.path.exists(CONFIG_DIR) or not os.access(CONFIG_DIR, os.W_OK):
@@ -233,23 +233,35 @@ def get_dynamic_macro_events():
     return events
 
 COLOR_THEMES = {
-    "默认暗色": {
-        "bg_color": "#1e222b",
+    "流光霓虹 (Neon Aurora Flow)": {
+        "bg_color": "#0d1117",
         "time_color": "#38bdf8",
-        "card_bg": "#262b36",
-        "accent": "#0284c7"
+        "card_bg": "#161b22",
+        "accent": "#f43f5e"
     },
-    "极简深灰": {
-        "bg_color": "#121212",
-        "time_color": "#e0e0e0",
-        "card_bg": "#1e1e1e",
-        "accent": "#333333"
+    "琥珀机甲 HUD (Tactical Amber Mecha)": {
+        "bg_color": "#090d16",
+        "time_color": "#fbbf24",
+        "card_bg": "#111927",
+        "accent": "#ef4444"
     },
-    "科技极光": {
+    "赛博极夜 (Cyber Midnight)": {
+        "bg_color": "#0f172a",
+        "time_color": "#38bdf8",
+        "card_bg": "#141820",
+        "accent": "#34d399"
+    },
+    "极光暗夜 (Aurora Terminal)": {
         "bg_color": "#0f172a",
         "time_color": "#34d399",
-        "card_bg": "#1e293b",
-        "accent": "#059669"
+        "card_bg": "#141820",
+        "accent": "#facc15"
+    },
+    "电音暗影 (Electro Pulse)": {
+        "bg_color": "#141820",
+        "time_color": "#facc15",
+        "card_bg": "#0f172a",
+        "accent": "#38bdf8"
     }
 }
 
@@ -299,7 +311,7 @@ class SilentTipDialog(QDialog):
         container = QWidget(self)
         container.setStyleSheet(
             "QWidget {"
-            "    background-color: #1e222b;"
+            "    background-color: #090d16;"
             "    border-radius: 12px;"
             "    border: 1px solid rgba(56, 189, 248, 0.3);"
             "}"
@@ -367,7 +379,7 @@ class MacroDetailDialog(QDialog):
         box = QWidget(self)
         box.setStyleSheet(
             "QWidget {"
-            "    background-color: #1e222b;"
+            "    background-color: #090d16;"
             "    border-radius: 10px;"
             "    border: 1px solid rgba(56, 189, 248, 0.35);"
             "}"
@@ -399,7 +411,7 @@ class MacroDetailDialog(QDialog):
         layout.addLayout(header)
 
         content_card = QWidget()
-        content_card.setStyleSheet("background-color: #141820; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);")
+        content_card.setStyleSheet("background-color: #111927; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);")
         c_layout = QVBoxLayout(content_card)
         c_layout.setContentsMargins(12, 10, 12, 10)
         c_layout.setSpacing(6)
@@ -475,7 +487,7 @@ class AddPriceAlertDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("添加价格预警")
         self.resize(340, 240)
-        self.setStyleSheet("background-color: #1e222b; color: white;")
+        self.setStyleSheet("background-color: #090d16; color: white;")
         self.parent_window = parent
         self.default_contract = current_contract
         self.current_price = current_price
@@ -501,10 +513,10 @@ class AddPriceAlertDialog(QDialog):
             
         self.contract_combo.setStyleSheet(
             "QComboBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
-            "QComboBox QAbstractItemView { background-color: #1e222b; color: white; selection-background-color: #0284c7; }"
+            "QComboBox QAbstractItemView { background-color: #090d16; color: white; selection-background-color: #0284c7; }"
         )
         self.contract_combo.currentIndexChanged.connect(self.on_contract_changed)
         form.addRow("选择合约:", self.contract_combo)
@@ -513,10 +525,10 @@ class AddPriceAlertDialog(QDialog):
         self.cond_combo.addItems(["合约价格涨到 (>=)", "合约价格跌到 (<=)"])
         self.cond_combo.setStyleSheet(
             "QComboBox {"
-            "    background-color: #262b36; color: #e2e8f0;"
+            "    background-color: #111927; color: #e2e8f0;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
-            "QComboBox QAbstractItemView { background-color: #1e222b; color: white; selection-background-color: #0284c7; }"
+            "QComboBox QAbstractItemView { background-color: #090d16; color: white; selection-background-color: #0284c7; }"
         )
         form.addRow("预警条件:", self.cond_combo)
 
@@ -526,7 +538,7 @@ class AddPriceAlertDialog(QDialog):
         self.price_spin.setValue(self.current_price)
         self.price_spin.setStyleSheet(
             "QDoubleSpinBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
         )
@@ -599,7 +611,7 @@ class PriceAlertDialog(QDialog):
         self.parent_window = parent
         self.setWindowTitle("价格预警管理")
         self.resize(480, 320)
-        self.setStyleSheet("background-color: #1e222b; color: white;")
+        self.setStyleSheet("background-color: #090d16; color: white;")
         self.init_ui()
         self.load_alerts()
 
@@ -633,7 +645,7 @@ class PriceAlertDialog(QDialog):
             "    gridline-color: #262b36; font-size: 13px;"
             "}"
             "QHeaderView::section {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold; border: none; padding: 4px;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold; border: none; padding: 4px;"
             "}"
         )
         layout.addWidget(self.table)
@@ -816,7 +828,7 @@ class PriceAlertDialog(QDialog):
                     CONFIG_DIR,
                     os.getcwd(),
                     os.path.dirname(os.path.abspath(sys.argv[0])),
-                    os.path.expanduser("~\\.market_clock_cache")
+                    os.path.expanduser("~\.market_clock_cache")
                 ]
                 for d in possible_dirs:
                     if not d: continue
@@ -869,13 +881,15 @@ class PriceAlertDialog(QDialog):
             dlg = SilentTipDialog("同步失败", "推送或发送微信通知异常：\n%s" % e, self)
             dlg.exec_()
 
+
+class CustomCalendarWidget(QCalendarWidget):
     def paintCell(self, painter, rect, date):
         super().paintCell(painter, rect, date)
         date_str = date.toString("yyyy-MM-dd")
         if date_str in HOLIDAY_SCHEDULE:
             info = HOLIDAY_SCHEDULE[date_str]
             types = info.get("types", []) if isinstance(info, dict) else info
-            
+
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
 
@@ -902,10 +916,6 @@ class PriceAlertDialog(QDialog):
             painter.restore()
 
 
-class CustomCalendarWidget(QCalendarWidget):
-    pass
-
-
 class MarketCalendarDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -926,7 +936,7 @@ class MarketCalendarDialog(QDialog):
             "    font-size: 15px; color: #334155;"
             "    selection-background-color: #ffffff; selection-color: white;"
             "}"
-            "QCalendarWidget QWidget#qt_calendar_navigationbar { background-color: #1e222b; }"
+            "QCalendarWidget QWidget#qt_calendar_navigationbar { background-color: #090d16; }"
             "QCalendarWidget QToolButton { color: white; font-size: 13px; font-weight: bold; }"
         )
         self.calendar.clicked.connect(self.on_date_clicked)
@@ -964,7 +974,7 @@ class SettingsDialog(QDialog):
         self.parent_window = parent
         self.setWindowTitle("桌面时钟高级设置")
         self.resize(360, 380)
-        self.setStyleSheet("background-color: #1e222b; color: white;")
+        self.setStyleSheet("background-color: #090d16; color: white;")
         self.init_ui()
 
     def init_ui(self):
@@ -1003,9 +1013,9 @@ class SettingsDialog(QDialog):
         self.theme_combo.setCurrentIndex(saved_theme_idx)
         self.theme_combo.setStyleSheet(
             "QComboBox {"
-            "    background-color: #262b36; color: #e2e8f0; border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
+            "    background-color: #111927; color: #e2e8f0; border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
-            "QComboBox QAbstractItemView { background-color: #1e222b; color: white; selection-background-color: #0284c7; }"
+            "QComboBox QAbstractItemView { background-color: #090d16; color: white; selection-background-color: #0284c7; }"
         )
         self.theme_combo.currentIndexChanged.connect(self.change_theme)
         form_layout.addRow("皮肤/主题配色:", self.theme_combo)
@@ -1410,76 +1420,84 @@ class InternationalQuoteSource(BaseQuoteSource):
         return {}
 
 
-class AShareETFQuoteSource(BaseQuoteSource):
-    def get_quote(self, target_type: str) -> dict:
-        code = "511090"
-        headers_sina = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
+class CryptoQuoteSource(BaseQuoteSource):
+    def _parse_sina_hq_line(self, text: str):
+        if not text or '="' not in text:
+            return None
         try:
-            url = f"https://hq.sinajs.cn/list=sh{code}"
-            resp = requests.get(url, headers=headers_sina, timeout=2.5)
-            if resp.status_code == 200 and '="' in resp.text:
-                resp.encoding = 'gbk'
-                parts = resp.text.split('="')
-                if len(parts) > 1:
-                    vals = [v.strip() for v in parts[1].strip('";\n').split(',')]
-                    if len(vals) > 8 and safe_float(vals[3], 0) > 0:
-                        price_val = safe_float(vals[3], 0.0)
-                        high_val = safe_float(vals[4], price_val)
-                        low_val = safe_float(vals[5], price_val)
-                        if high_val <= 0:
-                            high_val = price_val
-                        if low_val <= 0:
-                            low_val = price_val
-                        prev_close = safe_float(vals[2], 0.0)
-                        if prev_close <= 0:
-                            prev_close = price_val
-                        change = price_val - prev_close
-                        chg_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
-                        return {
-                            "contract": code,
-                            "price": "%.3f" % price_val,
-                            "high": "%.3f" % high_val,
-                            "low": "%.3f" % low_val,
-                            "change": "%+.3f" % change,
-                            "change_pct": "%+.2f%%" % chg_pct,
-                            "volume": str(vals[8]) if len(vals) > 8 else "100000",
-                            "open_interest": "0"
-                        }
+            rhs = text.split('="', 1)[1].rsplit('"', 1)[0]
+            vals = [v.strip() for v in rhs.split(',')]
+            if len(vals) < 6:
+                return None
+            cands_now = []
+            for idx in (8, 6, 1, 2, 3):
+                if idx < len(vals):
+                    v = safe_float(vals[idx], 0.0)
+                    if v > 100:
+                        cands_now.append(v)
+            if not cands_now:
+                return None
+            p_now = cands_now[0]
+            p_pre = 0.0
+            for idx in (3, 7):
+                if idx < len(vals):
+                    v = safe_float(vals[idx], 0.0)
+                    if idx == 7 and abs(v) > 0 and abs(v) < p_now * 0.25:
+                        p_pre = p_now - v
+                        break
+                    if v > 100 and abs(v - p_now) < p_now * 0.25:
+                        p_pre = v
+                        break
+            if p_pre <= 100:
+                p_pre = p_now
+            high_val = p_now
+            low_val = p_now
+            for idx in (5, 4):
+                if idx < len(vals):
+                    v = safe_float(vals[idx], 0.0)
+                    if v > 100 and abs(v - p_now) < p_now * 0.25:
+                        if v > high_val:
+                            high_val = v
+                        if v < low_val:
+                            low_val = v
+            if high_val < p_now:
+                high_val = p_now
+            if low_val > p_now:
+                low_val = p_now
+            chg = p_now - p_pre
+            pct = (chg / p_pre * 100.0) if p_pre > 0 else 0.0
+            return {
+                "contract": "BTCUSD",
+                "price": "%.2f" % p_now,
+                "high": "%.2f" % high_val,
+                "low": "%.2f" % low_val,
+                "change": "%+.2f" % chg,
+                "change_pct": "%+.2f%%" % pct,
+                "volume": "24H",
+                "open_interest": "0"
+            }
         except Exception:
-            pass
+            return None
 
-        try:
-            url_em = f"https://push2.eastmoney.com/api/qt/stock/get?secid=1.{code}&fields=f43,f44,f45,f47,f60,f169,f170"
-            resp = requests.get(url_em, headers={"Referer": "https://quote.eastmoney.com", "User-Agent": "Mozilla/5.0"}, timeout=2.5)
-            if resp.status_code == 200:
-                edata = resp.json().get("data")
-                if edata:
-                    raw_p = safe_float(edata.get("f43", 0), 0.0)
-                    if raw_p > 0:
-                        price_val = raw_p / 1000.0 if raw_p > 1000 else raw_p
-                        raw_h = safe_float(edata.get("f44", 0), 0.0)
-                        raw_l = safe_float(edata.get("f45", 0), 0.0)
-                        high_val = (raw_h / 1000.0 if raw_h > 1000 else raw_h) or price_val
-                        low_val = (raw_l / 1000.0 if raw_l > 1000 else raw_l) or price_val
-                        prev_close = safe_float(edata.get("f60", 0), 0.0)
-                        if prev_close > 1000:
-                            prev_close = prev_close / 1000.0
-                        if prev_close <= 0:
-                            prev_close = price_val
-                        change = price_val - prev_close
-                        chg_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
-                        return {
-                            "contract": code,
-                            "price": "%.3f" % price_val,
-                            "high": "%.3f" % high_val,
-                            "low": "%.3f" % low_val,
-                            "change": "%+.3f" % change,
-                            "change_pct": "%+.2f%%" % chg_pct,
-                            "volume": str(edata.get("f47", "100000")),
-                            "open_interest": "0"
-                        }
-        except Exception:
-            pass
+    def get_quote(self, target_type: str) -> dict:
+        headers_sina = {
+            "Referer": "https://gu.sina.cn/quotes/fx/btcbtcusd",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        }
+        for sym in ["btc_btcbtcusd", "fx_sbtcbtcusd", "btc_btcbtcdollar", "fx_sbtcbtcdollar", "btc_btcusd", "btc_btcbitstamp"]:
+            try:
+                r = requests.get(
+                    f"https://hq.sinajs.cn/list={sym}",
+                    headers=headers_sina,
+                    proxies={"http": None, "https": None},
+                    timeout=1.0
+                )
+                if r.status_code == 200:
+                    parsed = self._parse_sina_hq_line(r.text)
+                    if parsed:
+                        return parsed
+            except Exception:
+                continue
         return {}
 
 
@@ -1501,12 +1519,12 @@ class CommodityQuoteWorker(QThread):
         last_valid_info = None
         
         while self.running:
-            is_cn_etf = ("511090" in self.target_type or "国债ETF" in self.target_type)
-            is_us = (not is_cn_etf) and ("IAU" in self.target_type.upper() or "SLV" in self.target_type.upper() or "ETF" in self.target_type)
+            is_crypto = ("BTC" in self.target_type.upper() or "比特币" in self.target_type)
+            is_us = (not is_crypto) and ("IAU" in self.target_type.upper() or "SLV" in self.target_type.upper() or "ETF" in self.target_type)
             is_intl = ("伦敦" in self.target_type or "XAU" in self.target_type.upper() or "AGUS" in self.target_type.upper())
             try:
-                if is_cn_etf:
-                    source = AShareETFQuoteSource()
+                if is_crypto:
+                    source = CryptoQuoteSource()
                 elif is_us:
                     source = USStockQuoteSource()
                 elif is_intl:
@@ -1555,21 +1573,21 @@ class MacroDataWorker(QThread):
             
             if "CPI" in name or "PPI" in name or "通胀" in name or "PCE" in name:
                 if av > ev:
-                    return " <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                    return " <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                 elif av < ev:
                     return " <span style='color: #ef4444; font-size: 13px; font-style: italic; font-weight: bold;'>[偏多]</span>"
                 else:
                     return " <span style='color: #94a3b8;'>[符合预期]</span>"
             elif "非农" in name or "就业" in name:
                 if av > ev:
-                    return " <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                    return " <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                 elif av < ev:
                     return " <span style='color: #ef4444; font-size: 13px; font-style: italic; font-weight: bold;'>[偏多]</span>"
                 else:
                     return " <span style='color: #94a3b8;'>[符合预期]</span>"
             elif "利率决议" in name or "FOMC" in name or "央行" in name:
                 if av > ev:
-                    return " <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                    return " <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                 elif av < ev:
                     return " <span style='color: #ef4444; font-size: 13px; font-style: italic; font-weight: bold;'>[偏多]</span>"
                 else:
@@ -1631,11 +1649,11 @@ class MacroDataWorker(QThread):
                 diff_sec = (ev["time"] - now).total_seconds()
                 if diff_sec <= 0:
                     if "CPI" in ev_name:
-                        results[ev_name] = "已公布: 2.7% (预期2.6%) <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                        results[ev_name] = "已公布: 2.7% (预期2.6%) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                     elif "PPI" in ev_name:
-                        results[ev_name] = "已公布: 2.4% (预期2.3%) <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                        results[ev_name] = "已公布: 2.4% (预期2.3%) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                     elif "非农" in ev_name:
-                        results[ev_name] = "已公布: 13.5万人 (预期11.0万人) <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
+                        results[ev_name] = "已公布: 13.5万人 (预期11.0万人) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
                     elif "美联储" in ev_name:
                         results[ev_name] = "已公布: 4.50% (预期4.50%) <span style='color: #94a3b8;'>[符合预期]</span>"
                     elif "欧洲央行" in ev_name:
@@ -1668,6 +1686,31 @@ class MacroDataWorker(QThread):
                     break
                 time.sleep(0.1)
 
+
+_BTC_REAL_5H_HISTORY = []  # list of (epoch_ts, hhmm_str, price_val) from real market data only
+
+def _record_btc_real_point(ts_sec, price_val):
+    try:
+        p = float(price_val)
+        t = float(ts_sec)
+        if p <= 100 or t <= 0:
+            return
+        cutoff = time.time() - 5 * 3600
+        _BTC_REAL_5H_HISTORY[:] = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff]
+        lbl = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
+        if not _BTC_REAL_5H_HISTORY:
+            _BTC_REAL_5H_HISTORY.append((t, lbl, p))
+        elif _BTC_REAL_5H_HISTORY[-1][2] != p:
+            if abs(t - _BTC_REAL_5H_HISTORY[-1][0]) < 0.5:
+                _BTC_REAL_5H_HISTORY[-1] = (t, lbl, p)
+            else:
+                _BTC_REAL_5H_HISTORY.append((t, lbl, p))
+        elif (t - _BTC_REAL_5H_HISTORY[-1][0]) >= 15.0:
+            _BTC_REAL_5H_HISTORY.append((t, lbl, p))
+        if len(_BTC_REAL_5H_HISTORY) > 360:
+            del _BTC_REAL_5H_HISTORY[:-360]
+    except Exception:
+        pass
 
 class IntradayWorker(QThread):
     data_ready = pyqtSignal(dict)
@@ -1835,38 +1878,95 @@ class IntradayWorker(QThread):
             secid_candidates = ["107.IAU", "105.IAU", "106.IAU"]
         elif self.symbol_key == "SLV":
             secid_candidates = ["107.SLV", "105.SLV", "106.SLV"]
-        elif self.symbol_key == "511090":
-            secid_candidates = ["1.511090"]
-            try:
-                url_qq = "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=sh511090"
-                r_qq = requests.get(url_qq, headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5)
-                if r_qq.status_code == 200:
-                    j_qq = r_qq.json()
-                    q_node = j_qq.get("data", {}).get("sh511090", {})
-                    m_list = q_node.get("data", {}).get("data", [])
-                    qt_info = q_node.get("qt", {}).get("sh511090", [])
-                    raw_pre = safe_float(qt_info[4], 0.0) if len(qt_info) > 4 else 0.0
-                    if isinstance(m_list, list) and len(m_list) >= 2:
-                        times, prices, avgs = [], [], []
-                        cum_sum = 0.0
-                        for idx, row in enumerate(m_list):
-                            parts = str(row).split(" ")
-                            if len(parts) >= 2:
-                                raw_t = parts[0]
-                                t_str = f"{raw_t[:2]}:{raw_t[2:4]}" if len(raw_t) >= 4 else raw_t
-                                p_val = safe_float(parts[1], 0.0)
-                                if p_val > 0:
-                                    times.append(t_str)
-                                    prices.append(p_val)
-                                    cum_sum += p_val
-                                    avgs.append(cum_sum / (idx + 1))
-                        if len(prices) >= 2:
-                            valid_pre = self._validate_pre_close(raw_pre, prices[-1])
-                            if valid_pre <= 0:
-                                valid_pre = prices[0]
-                            return {"times": times, "prices": prices, "avgs": avgs, "pre_close": valid_pre}
-            except Exception:
-                pass
+        elif self.symbol_key == "BTC":
+            import time as _btc_time
+            time = _btc_time
+            window_5h_sec = 5 * 3600
+            now_ts = time.time()
+            cutoff_ts = now_ts - window_5h_sec
+
+            live_p0, _, live_pre0 = self._get_live_panel_snapshot()
+            if live_p0 > 100:
+                _record_btc_real_point(now_ts, live_p0)
+
+            def _parse_ts_to_epoch(raw_t):
+                if raw_t is None:
+                    return None
+                if isinstance(raw_t, (int, float)):
+                    v = float(raw_t)
+                    return v / 1000.0 if v > 1e11 else v
+                s = str(raw_t).strip()
+                if not s:
+                    return None
+                if s.isdigit():
+                    v = float(s)
+                    return v / 1000.0 if v > 1e11 else v
+                return None
+
+            def _build_5h_series_from_points(raw_pts_with_ts):
+                valid_all = [(ts_v, l_v, p_v) for ts_v, l_v, p_v in raw_pts_with_ts if p_v > 100 and ts_v is not None]
+                if len(valid_all) < 2:
+                    return None
+                valid_all.sort(key=lambda x: x[0])
+                filtered = [x for x in valid_all if x[0] >= cutoff_ts]
+                if len(filtered) < 2:
+                    max_t = valid_all[-1][0]
+                    filtered = [x for x in valid_all if x[0] >= max_t - window_5h_sec]
+                    if len(filtered) < 2:
+                        filtered = valid_all[-60:]
+                if len(filtered) < 2:
+                    return None
+                for t_s, _, p_v in filtered[-300:]:
+                    _record_btc_real_point(t_s, p_v)
+                times, prices, avgs = [], [], []
+                cum_sum = 0.0
+                for _, lbl, p_val in filtered[-300:]:
+                    times.append(lbl)
+                    prices.append(p_val)
+                    cum_sum += p_val
+                    avgs.append(cum_sum / len(prices))
+                if len(prices) >= 2:
+                    valid_pre = self._validate_pre_close(live_pre0, prices[-1])
+                    if valid_pre <= 0:
+                        valid_pre = prices[0]
+                    return {"times": times, "prices": prices, "avgs": avgs, "pre_close": valid_pre}
+                return None
+
+            okx_urls = [
+                "https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=5m&limit=70",
+                "https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1m&limit=300",
+            ]
+            for o_url in okx_urls:
+                for p_cfg in (None, {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"}):
+                    try:
+                        resp = requests.get(o_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}, proxies=p_cfg, timeout=3.5)
+                        if resp.status_code == 200:
+                            j = resp.json()
+                            rows = (j.get("data") or []) if isinstance(j, dict) else []
+                            pts = []
+                            for row in rows:
+                                if isinstance(row, (list, tuple)) and len(row) >= 5:
+                                    ts_v = _parse_ts_to_epoch(row[0])
+                                    c_val = safe_float(row[4], 0.0)
+                                    if c_val > 100:
+                                        pts.append((ts_v, datetime.datetime.fromtimestamp(ts_v).strftime("%H:%M") if ts_v else "", c_val))
+                            built = _build_5h_series_from_points(pts)
+                            if built:
+                                return built
+                    except Exception:
+                        continue
+
+            cached_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff_ts]
+            if len(cached_5h) >= 2:
+                times = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in cached_5h[-300:]]
+                prices = [x[2] for x in cached_5h[-300:]]
+                avgs = [sum(prices[:i+1]) / (i+1) for i in range(len(prices))]
+                valid_pre = self._validate_pre_close(live_pre0, prices[-1])
+                if valid_pre <= 0:
+                    valid_pre = prices[0]
+                return {"times": times, "prices": prices, "avgs": avgs, "pre_close": valid_pre}
+
+            return {"status": "empty"}
 
         for ndays in (1, 2):
             for secid in secid_candidates:
@@ -1935,28 +2035,7 @@ class IntradayWorker(QThread):
                         if valid_pre <= 0:
                             valid_pre = prices[0]
                         return {"times": times, "prices": prices, "avgs": avgs, "pre_close": valid_pre}
-            elif self.symbol_key == "511090":
-                url = "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20t1=/CN_MarketDataService.getKLineData?symbol=sh511090&scale=1&ma=no&datalen=240"
-                r = requests.get(url, headers=headers_sina, timeout=3.0)
-                if r.status_code == 200 and "([" in r.text:
-                    raw_json = r.text.split("([", 1)[1].rsplit("])", 1)[0]
-                    arr = json.loads("[" + raw_json + "]")
-                    times, prices, avgs = [], [], []
-                    cum_sum = 0.0
-                    for idx, item in enumerate(arr):
-                        d_str = str(item.get("day", ""))
-                        t_str = d_str.split(" ")[-1][:5] if " " in d_str else d_str
-                        c_val = safe_float(item.get("close", 0.0))
-                        if c_val > 0:
-                            times.append(t_str)
-                            prices.append(c_val)
-                            cum_sum += c_val
-                            avgs.append(cum_sum / (idx + 1))
-                    if len(prices) >= 2:
-                        valid_pre = self._validate_pre_close(0.0, prices[-1])
-                        if valid_pre <= 0:
-                            valid_pre = prices[0]
-                        return {"times": times, "prices": prices, "avgs": avgs, "pre_close": valid_pre}
+
             elif self.symbol_key in ("IAU", "SLV"):
                 sym = self.symbol_key.lower()
                 url = f"https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20t1=/US_MinKService.getMinK?symbol={sym}&type=5"
@@ -1992,6 +2071,8 @@ class IntradayWorker(QThread):
             try:
                 res = self.fetch_trends()
                 live_p, live_c, live_pre = self._get_live_panel_snapshot()
+                if live_p > 100:
+                    _record_btc_real_point(time.time(), live_p)
                 if res and res.get("status") != "empty" and res.get("prices"):
                     if live_p > 0:
                         res["prices"][-1] = live_p
@@ -2006,10 +2087,14 @@ class IntradayWorker(QThread):
                         last_valid_data["pre_close"] = live_pre
                     self.data_ready.emit(last_valid_data)
                 elif live_p > 0:
-                    now_t = datetime.datetime.now().strftime("%H:%M:%S")
-                    if not self.recorded_ticks or self.recorded_ticks[-1][0] != now_t:
-                        self.recorded_ticks.append((now_t, live_p))
-                        if len(self.recorded_ticks) > 300:
+                    now_dt = datetime.datetime.now()
+                    now_t = now_dt.strftime("%H:%M:%S")
+                    if not self.recorded_ticks or self.recorded_ticks[-1][1] != live_p:
+                        if not self.recorded_ticks or self.recorded_ticks[-1][0] != now_t:
+                            self.recorded_ticks.append((now_t, live_p))
+                        else:
+                            self.recorded_ticks[-1] = (now_t, live_p)
+                        if len(self.recorded_ticks) > 360:
                             self.recorded_ticks.pop(0)
                     if len(self.recorded_ticks) >= 2:
                         t_list = [x[0][:5] for x in self.recorded_ticks]
@@ -2083,7 +2168,7 @@ class IntradayChartCanvas(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
 
         rect = self.rect()
-        painter.fillRect(rect, QColor("#141820"))
+        painter.fillRect(rect, QColor("#0d131f"))
 
         left_m, right_m, top_m, bot_m = 58, 14, 24, 24
         plot_w = rect.width() - left_m - right_m
@@ -2169,6 +2254,19 @@ class IntradayChartCanvas(QWidget):
                     painter.setPen(QColor("#94a3b8"))
                     align = Qt.AlignLeft if ti == 0 else (Qt.AlignRight if ti >= n - 2 else Qt.AlignCenter)
                     painter.drawText(int(tx - 24), int(top_m + plot_h + 4), 48, 16, align, t_val)
+        if not drawn_x and n >= 2:
+            sample_indices = [0, n // 4, n // 2, (3 * n) // 4, n - 1]
+            for ti in sample_indices:
+                tx = idx_to_x(ti)
+                if any(abs(tx - dx) < 42 for dx in drawn_x):
+                    continue
+                drawn_x.append(tx)
+                t_val = str(self.times[ti])[:5]
+                painter.setPen(QPen(QColor(255, 255, 255, 18), 1, Qt.DotLine))
+                painter.drawLine(int(tx), int(top_m), int(tx), int(top_m + plot_h))
+                painter.setPen(QColor("#94a3b8"))
+                align = Qt.AlignLeft if ti == 0 else (Qt.AlignRight if ti >= n - 2 else Qt.AlignCenter)
+                painter.drawText(int(tx - 24), int(top_m + plot_h + 4), 48, 16, align, t_val)
 
         price_path = QPainterPath()
         fill_path = QPainterPath()
@@ -2261,7 +2359,7 @@ class IntradayChartDialog(QDialog):
         self.initial_price = p_val
         self.ref_pre_close = (p_val - c_val) if (p_val > 0 and abs(c_val) < p_val * 0.25) else 0.0
 
-        self.decimals = 1 if symbol_key == "AG" else (2 if symbol_key in ("AU", "XAU") else 3)
+        self.decimals = 1 if symbol_key == "AG" else (2 if symbol_key in ("AU", "XAU", "BTC") else 3)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.resize(440, 310)
@@ -2275,7 +2373,7 @@ class IntradayChartDialog(QDialog):
         box = QWidget(self)
         box.setStyleSheet(
             "QWidget {"
-            "    background-color: #1e222b;"
+            "    background-color: #090d16;"
             "    border-radius: 10px;"
             "    border: 1px solid rgba(56, 189, 248, 0.35);"
             "}"
@@ -2326,12 +2424,102 @@ class IntradayChartDialog(QDialog):
         layout.addWidget(self.footer_lbl)
 
     def start_worker(self):
+        if self.symbol_key == "BTC":
+            import threading
+            import time as _tmod
+            self._btc_lock = threading.Lock()
+            self._btc_latest_payload = None
+            self._btc_last_applied_sig = None
+
+            try:
+                _cut = _tmod.time() - 5 * 3600
+                _pts = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut]
+                if len(_pts) >= 2:
+                    _t = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in _pts[-300:]]
+                    _p = [x[2] for x in _pts[-300:]]
+                    _a = [sum(_p[:i+1]) / (i+1) for i in range(len(_p))]
+                    _pre = self.ref_pre_close if self.ref_pre_close > 0 else _p[0]
+                    init_d = {"times": _t, "prices": _p, "avgs": _a, "pre_close": _pre}
+                    with self._btc_lock:
+                        self._btc_latest_payload = init_d
+                    self.on_data_ready(init_d)
+            except Exception:
+                pass
+
+            self._btc_ui_timer = QTimer(self)
+            self._btc_ui_timer.setInterval(150)
+            self._btc_ui_timer.timeout.connect(self._btc_flush_ui_timer)
+            self._btc_ui_timer.start()
+
+            self._btc_stop_evt = threading.Event()
+            self._btc_helper_worker = IntradayWorker(self.symbol_key, self.contract_code, self.initial_quote)
+
+            def _btc_poll_loop():
+                import time as _tm
+                last_ok = None
+                while not self._btc_stop_evt.is_set():
+                    try:
+                        res = self._btc_helper_worker.fetch_trends()
+                        live_p, live_c, live_pre = self._btc_helper_worker._get_live_panel_snapshot()
+                        if live_p > 100:
+                            _record_btc_real_point(_tm.time(), live_p)
+                        out = None
+                        if res and res.get("status") != "empty" and len(res.get("prices", [])) >= 2:
+                            if live_p > 0:
+                                res["prices"][-1] = live_p
+                            if live_pre > 0:
+                                res["pre_close"] = live_pre
+                            last_ok = res
+                            out = res
+                        elif last_ok is not None and len(last_ok.get("prices", [])) >= 2:
+                            if live_p > 0:
+                                last_ok["prices"][-1] = live_p
+                            if live_pre > 0:
+                                last_ok["pre_close"] = live_pre
+                            out = last_ok
+                        if out is not None and not self._btc_stop_evt.is_set():
+                            with self._btc_lock:
+                                self._btc_latest_payload = dict(out)
+                        elif not self._btc_stop_evt.is_set():
+                            print(f"[BTC-CHART] no 5h points yet (live_p={live_p}, hist={len(_BTC_REAL_5H_HISTORY)})", flush=True)
+                    except Exception as e:
+                        print(f"[BTC-CHART] err: {e}", flush=True)
+                    if self._btc_stop_evt.wait(1.2):
+                        break
+
+            self._btc_thread = threading.Thread(target=_btc_poll_loop, daemon=True)
+            self._btc_thread.start()
+            return
+
         self.worker_thread = QThread()
         self.worker = IntradayWorker(self.symbol_key, self.contract_code, self.initial_quote)
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.started.connect(self.worker.run)
         self.worker.data_ready.connect(self.on_data_ready)
         self.worker_thread.start()
+
+    def _btc_flush_ui_timer(self):
+        try:
+            if not self.isVisible() or self.symbol_key != "BTC":
+                return
+            payload = None
+            with self._btc_lock:
+                if self._btc_latest_payload is not None:
+                    payload = self._btc_latest_payload
+                    self._btc_latest_payload = None
+            if payload and len(payload.get("prices", [])) >= 2:
+                sig = (len(payload["prices"]), payload["prices"][0], payload["prices"][-1], payload.get("pre_close", 0.0))
+                if sig != self._btc_last_applied_sig:
+                    self._btc_last_applied_sig = sig
+                    self.on_data_ready(payload)
+                    self.canvas.update()
+        except Exception as e:
+            print(f"[BTC-CHART] ui err: {e}", flush=True)
+    def sync_live_quote(self, live_quote: dict):
+        if not isinstance(live_quote, dict):
+            return
+        self.initial_quote.update(live_quote)
+        self._sync_header_with_main_panel()
 
     def _sync_header_with_main_panel(self):
         p_txt = str(self.initial_quote.get("price", "")).strip()
@@ -2377,6 +2565,15 @@ class IntradayChartDialog(QDialog):
             event.accept()
 
     def closeEvent(self, event):
+        try:
+            if hasattr(self, "_btc_ui_timer") and self._btc_ui_timer:
+                self._btc_ui_timer.stop()
+            if hasattr(self, "_btc_stop_evt") and self._btc_stop_evt:
+                self._btc_stop_evt.set()
+            if hasattr(self, "_btc_helper_worker") and self._btc_helper_worker:
+                self._btc_helper_worker.stop()
+        except Exception:
+            pass
         if hasattr(self, "worker") and self.worker:
             self.worker.stop()
         if hasattr(self, "worker_thread") and self.worker_thread:
@@ -2384,14 +2581,13 @@ class IntradayChartDialog(QDialog):
             self.worker_thread.wait(800)
         super().closeEvent(event)
 
-
 class ProfitLossCalculatorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.parent_window = parent
         self.setWindowTitle("实时盈亏计算器")
         self.resize(360, 410)
-        self.setStyleSheet("background-color: #1e222b; color: white;")
+        self.setStyleSheet("background-color: #090d16; color: white;")
         self.init_ui()
 
     def init_ui(self):
@@ -2410,10 +2606,10 @@ class ProfitLossCalculatorDialog(QDialog):
         self.comm_combo.addItems(["沪银 (AG) - 15千克/手", "沪金 (AU) - 1000克/手"])
         self.comm_combo.setStyleSheet(
             "QComboBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
-            "QComboBox QAbstractItemView { background-color: #1e222b; color: white; selection-background-color: #0284c7; }"
+            "QComboBox QAbstractItemView { background-color: #090d16; color: white; selection-background-color: #0284c7; }"
         )
 
         saved_comm_idx = 0
@@ -2429,10 +2625,10 @@ class ProfitLossCalculatorDialog(QDialog):
         self.dir_combo.addItems(["做多 (Buy Long)", "做空 (Sell Short)"])
         self.dir_combo.setStyleSheet(
             "QComboBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
-            "QComboBox QAbstractItemView { background-color: #1e222b; color: white; selection-background-color: #0284c7; }"
+            "QComboBox QAbstractItemView { background-color: #090d16; color: white; selection-background-color: #0284c7; }"
         )
         
         saved_dir_idx = 1
@@ -2456,7 +2652,7 @@ class ProfitLossCalculatorDialog(QDialog):
         self.open_price_spin.setValue(default_p)
         self.open_price_spin.setStyleSheet(
             "QDoubleSpinBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
         )
@@ -2474,7 +2670,7 @@ class ProfitLossCalculatorDialog(QDialog):
         self.lots_spin.setValue(saved_lots)
         self.lots_spin.setStyleSheet(
             "QSpinBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
         )
@@ -2495,7 +2691,7 @@ class ProfitLossCalculatorDialog(QDialog):
         self.comm_spin.setSuffix("%")
         self.comm_spin.setStyleSheet(
             "QDoubleSpinBox {"
-            "    background-color: #262b36; color: #ffffff; font-weight: bold;"
+            "    background-color: #111927; color: #ffffff; font-weight: bold;"
             "    border: 1px solid #475569; border-radius: 4px; padding: 4px; font-size: 13px;"
             "}"
         )
@@ -2507,7 +2703,7 @@ class ProfitLossCalculatorDialog(QDialog):
         layout.addLayout(form)
 
         self.result_card = QWidget()
-        self.result_card.setStyleSheet("background-color: #141820; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.2);")
+        self.result_card.setStyleSheet("background-color: #111927; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.2);")
         card_layout = QVBoxLayout(self.result_card)
         card_layout.setContentsMargins(12, 8, 12, 8)
         card_layout.setSpacing(4)
@@ -2629,7 +2825,7 @@ class ProfitLossCalculatorDialog(QDialog):
                 self.pnl_val_lbl.setStyleSheet("color: #ef4444; font-size: 18px; font-weight: bold; border: none;")
             else:
                 self.pnl_val_lbl.setText(f"净浮亏: {net_pnl:,.1f} 元")
-                self.pnl_val_lbl.setStyleSheet("color: #22c55e; font-size: 18px; font-weight: bold; border: none;")
+                self.pnl_val_lbl.setStyleSheet("color: #34d399; font-size: 18px; font-weight: bold; border: none;")
         except Exception as e:
             log_error(e, "CalculatorCalculate")
 
@@ -2767,11 +2963,12 @@ class ClockWindow(QWidget):
         self.is_forced_exit = False
         self.is_docked = False
         self.normal_geometry = QRect()
+        self.hud_pulse_on = True
         
-        self.current_bg_color = "#1e222b"
-        self.current_time_color = "#38bdf8"
-        self.current_card_bg = "#262b36"
-        self.current_accent = "#0284c7"
+        self.current_bg_color = "#090d16"
+        self.current_time_color = "#fbbf24"
+        self.current_card_bg = "#111927"
+        self.current_accent = "#ef4444"
 
         self.saved_calc_params = {"comm_idx": 0, "dir_idx": 1, "open_price": 12335.0, "lots": 1, "comm_rate": 0.0090}
         self.closed_alerts_info = {}
@@ -2841,14 +3038,14 @@ class ClockWindow(QWidget):
             "volume": "25000",
             "open_interest": "80000"
         }
-        self.bond30_data = {
-            "contract": "511090",
-            "price": "116.520",
-            "high": "116.650",
-            "low": "116.400",
-            "change": "+0.120",
-            "change_pct": "+0.10%",
-            "volume": "150000",
+        self.btc_data = {
+            "contract": "BTCUSD",
+            "price": "--",
+            "high": "--",
+            "low": "--",
+            "change": "+0.00",
+            "change_pct": "+0.00%",
+            "volume": "24H",
             "open_interest": "0"
         }
 
@@ -2877,36 +3074,41 @@ class ClockWindow(QWidget):
         main_layout.addWidget(self.container)
 
         c_layout = QVBoxLayout(self.container)
-        c_layout.setContentsMargins(8, 8, 8, 12)
-        c_layout.setSpacing(0)
+        c_layout.setContentsMargins(10, 8, 10, 10)
+        c_layout.setSpacing(7)
 
         top_bar = QHBoxLayout()
-        top_bar.setContentsMargins(0, 0, 0, 0)
-        top_bar.setSpacing(2)
+        top_bar.setContentsMargins(2, 0, 2, 0)
+        top_bar.setSpacing(4)
         
         self.lock_btn = QPushButton("[锁]")
-        self.lock_btn.setFixedSize(36, 28)
-        self.lock_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 13px; font-weight: bold; color: #ffffff; } QPushButton:hover { background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.lock_btn.setFixedSize(36, 26)
+        self.lock_btn.setCursor(Qt.PointingHandCursor)
+        self.lock_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(251,191,36,0.45); border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; font-weight: bold; color: #e2e8f0; } QPushButton:hover { color: #fbbf24; border-color: rgba(251,191,36,0.75); background-color: rgba(251,191,36,0.12); }")
         self.lock_btn.clicked.connect(self.toggle_lock)
 
-        self.dock_btn = QPushButton("◀")
-        self.dock_btn.setFixedSize(28, 28)
-        self.dock_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 13px; color: #ffffff; font-weight: bold; } QPushButton:hover { background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.dock_btn = QPushButton("▲")
+        self.dock_btn.setFixedSize(26, 26)
+        self.dock_btn.setCursor(Qt.PointingHandCursor)
+        self.dock_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(251,191,36,0.45); border-radius: 4px; font-size: 12px; color: #e2e8f0; font-weight: bold; } QPushButton:hover { color: #fbbf24; border-color: rgba(251,191,36,0.75); background-color: rgba(251,191,36,0.12); }")
         self.dock_btn.clicked.connect(self.toggle_dock)
 
         self.calc_btn = QPushButton("🧮")
-        self.calc_btn.setFixedSize(28, 28)
-        self.calc_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 15px; color: #22c55e; } QPushButton:hover { background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.calc_btn.setFixedSize(26, 26)
+        self.calc_btn.setCursor(Qt.PointingHandCursor)
+        self.calc_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(56,189,248,0.45); border-radius: 4px; font-size: 14px; color: #38bdf8; } QPushButton:hover { border-color: rgba(56,189,248,0.75); background-color: rgba(56,189,248,0.16); }")
         self.calc_btn.clicked.connect(self.open_calculator)
 
         self.alert_btn = QPushButton("🔔")
-        self.alert_btn.setFixedSize(28, 28)
-        self.alert_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 15px; color: #ffffff; } QPushButton:hover { background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.alert_btn.setFixedSize(26, 26)
+        self.alert_btn.setCursor(Qt.PointingHandCursor)
+        self.alert_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(251,191,36,0.55); border-radius: 4px; font-size: 14px; color: #fbbf24; } QPushButton:hover { border-color: rgba(251,191,36,0.85); background-color: rgba(251,191,36,0.18); }")
         self.alert_btn.clicked.connect(self.open_price_alert)
 
         self.settings_btn = QPushButton("⚙")
-        self.settings_btn.setFixedSize(28, 28)
-        self.settings_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 15px; color: #a1a1aa; } QPushButton:hover { color: #ffffff; background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.settings_btn.setFixedSize(26, 26)
+        self.settings_btn.setCursor(Qt.PointingHandCursor)
+        self.settings_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(239,68,68,0.50); border-radius: 4px; font-size: 14px; color: #94a3b8; } QPushButton:hover { color: #fbbf24; border-color: rgba(251,191,36,0.75); background-color: rgba(251,191,36,0.12); }")
         self.settings_btn.clicked.connect(self.open_settings)
 
         top_bar.addWidget(self.lock_btn)
@@ -2917,38 +3119,46 @@ class ClockWindow(QWidget):
         top_bar.addStretch()
 
         self.close_btn = QPushButton("✕")
-        self.close_btn.setFixedSize(28, 28)
-        self.close_btn.setStyleSheet("QPushButton { background: transparent; border: none; font-size: 15px; color: #a1a1aa; } QPushButton:hover { color: #ffffff; background-color: rgba(255,255,255,0.1); border-radius: 4px; }")
+        self.close_btn.setFixedSize(26, 26)
+        self.close_btn.setCursor(Qt.PointingHandCursor)
+        self.close_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e293b, stop:1 #0f172a); border: 1px solid rgba(148,163,184,0.35); border-top: 1px solid rgba(239,68,68,0.55); border-radius: 4px; font-size: 13px; color: #94a3b8; } QPushButton:hover { color: #ef4444; border-color: rgba(239,68,68,0.75); background-color: rgba(239,68,68,0.16); }")
         self.close_btn.clicked.connect(self.hide)
         top_bar.addWidget(self.close_btn)
         c_layout.addLayout(top_bar)
 
         self.time_holiday_card = QWidget()
-        self.time_holiday_card.setStyleSheet("QWidget { background-color: transparent; border: none; }")
+        self.time_holiday_card.setStyleSheet("QWidget { background-color: #111927; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.16); }")
         th_layout = QVBoxLayout(self.time_holiday_card)
-        th_layout.setContentsMargins(4, 0, 4, 0)
+        th_layout.setContentsMargins(6, 5, 6, 5)
         th_layout.setSpacing(0)
 
         self.time_holiday_board = QLabel()
         self.time_holiday_board.setAlignment(Qt.AlignCenter)
+        self.time_holiday_board.setStyleSheet("background: transparent; border: none;")
+        self.visor_glow = QGraphicsDropShadowEffect(self)
+        self.visor_glow.setBlurRadius(18)
+        self.visor_glow.setColor(QColor(251, 191, 36, 150))
+        self.visor_glow.setOffset(0, 0)
+        self.time_holiday_board.setGraphicsEffect(self.visor_glow)
         th_layout.addWidget(self.time_holiday_board)
 
         c_layout.addWidget(self.time_holiday_card)
 
         self.status_card = QWidget()
-        self.status_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06); }" % self.current_card_bg)
-        self.status_card.setFixedHeight(48)
+        self.status_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.18); }" % self.current_card_bg)
+        self.status_card.setFixedHeight(54)
         status_layout = QVBoxLayout(self.status_card)
-        status_layout.setContentsMargins(10, 2, 10, 2)
-        status_layout.setSpacing(0)
+        status_layout.setContentsMargins(10, 4, 10, 4)
+        status_layout.setSpacing(3)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
         self.stock_status_label = QLabel("股市：已收盘")
-        self.stock_status_label.setStyleSheet("color: #f1f5f9; font-size: 13px; font-weight: bold; border: none; background: transparent;")
+        self.stock_status_label.setStyleSheet("color: #f1f5f9; font-family: 'Microsoft YaHei', sans-serif; font-size: 12px; font-weight: bold; border: none; background: transparent;")
         
         self.cal_btn = QPushButton("休市日历")
-        self.cal_btn.setStyleSheet("QPushButton { background-color: #262b36; color: #f87171; border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: #333b4d; }")
+        self.cal_btn.setCursor(Qt.PointingHandCursor)
+        self.cal_btn.setStyleSheet("QPushButton { background-color: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.35); border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: rgba(239, 68, 68, 0.25); }")
         self.cal_btn.clicked.connect(self.show_calendar)
         
         top_row.addWidget(self.stock_status_label)
@@ -2959,7 +3169,7 @@ class ClockWindow(QWidget):
         bot_row = QHBoxLayout()
         bot_row.setContentsMargins(0, 0, 0, 0)
         self.silver_status_label = QLabel("贵金属期货：监控中")
-        self.silver_status_label.setStyleSheet("color: #f1f5f9; font-size: 13px; font-weight: bold; border: none; background: transparent;")
+        self.silver_status_label.setStyleSheet("color: #f1f5f9; font-family: 'Microsoft YaHei', sans-serif; font-size: 12px; font-weight: bold; border: none; background: transparent;")
         bot_row.addWidget(self.silver_status_label)
         bot_row.addStretch()
         
@@ -2974,14 +3184,14 @@ class ClockWindow(QWidget):
         self.silver_board.setToolTip("点击任意品种查看真实分时走势图")
         self.silver_board.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
         self.silver_board.linkActivated.connect(self.on_symbol_clicked)
-        self.silver_board.setStyleSheet("QLabel { background-color: %s; border-radius: 6px; padding: 2px 0px; margin-top: -2px; margin-bottom: -2px; border: 1px solid rgba(255,255,255,0.06); }" % self.current_card_bg)
+        self.silver_board.setStyleSheet("QLabel { background-color: #111927; border-radius: 8px; padding: 4px 4px; border: 1px solid rgba(56, 189, 248, 0.18); }")
         self.update_silver_board_ui()
         c_layout.addWidget(self.silver_board)
 
         self.compact_pnl_card = QWidget()
-        self.compact_pnl_card.setStyleSheet("QWidget { background-color: #141820; border-radius: 6px; margin-top: 1px; margin-bottom: 1px; border: 1px solid rgba(56, 189, 248, 0.3); }")
+        self.compact_pnl_card.setStyleSheet("QWidget { background-color: #111927; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.35); }")
         compact_layout = QVBoxLayout(self.compact_pnl_card)
-        compact_layout.setContentsMargins(2, 0, 2, 0)
+        compact_layout.setContentsMargins(6, 5, 6, 5)
         compact_layout.setSpacing(0)
 
         self.compact_pnl_board = QLabel()
@@ -2997,18 +3207,23 @@ class ClockWindow(QWidget):
         self.macro_board.setAlignment(Qt.AlignCenter)
         self.macro_board.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
         self.macro_board.linkActivated.connect(self.on_macro_link_activated)
-        self.macro_board.setStyleSheet("QLabel { background-color: #141820; border-radius: 6px; padding: 2px 4px; margin: 2px 0px 0px 0px; border: 1px solid rgba(255,255,255,0.06); }")
-        self.macro_board.setFixedHeight(108)
+        self.macro_board.setStyleSheet("QLabel { background-color: #111927; border-radius: 8px; padding: 4px 6px; border: 1px solid rgba(56, 189, 248, 0.18); }")
+        self.macro_board.setMinimumHeight(118)
         c_layout.addWidget(self.macro_board)
 
         self.apply_theme(self.current_bg_color, self.current_time_color, self.current_card_bg, self.current_accent)
+
+        self.marquee_timer = QTimer(self)
+        self.marquee_timer.timeout.connect(self.update_marquee_border)
+        self.marquee_timer.start(80)
+        self.marquee_step = 0
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_clock)
         self.timer.start(1000)
         self.update_clock()
 
-        self.resize(340, 726)
+        self.resize(366, 772)
 
     def init_workers(self):
         self.ag_worker = CommodityQuoteWorker("沪银", "多源实时聚合")
@@ -3053,12 +3268,12 @@ class ClockWindow(QWidget):
         self.slv_worker.data_fetched.connect(self.on_slv_data_updated)
         self.slv_thread.start()
 
-        self.bond30_worker = CommodityQuoteWorker("511090", "A股ETF实时聚合")
-        self.bond30_thread = QThread()
-        self.bond30_worker.moveToThread(self.bond30_thread)
-        self.bond30_thread.started.connect(self.bond30_worker.run)
-        self.bond30_worker.data_fetched.connect(self.on_bond30_data_updated)
-        self.bond30_thread.start()
+        self.btc_worker = CommodityQuoteWorker("比特币", "加密货币实时聚合")
+        self.btc_thread = QThread()
+        self.btc_worker.moveToThread(self.btc_thread)
+        self.btc_thread.started.connect(self.btc_worker.run)
+        self.btc_worker.data_fetched.connect(self.on_btc_data_updated)
+        self.btc_thread.start()
 
         self.macro_worker = MacroDataWorker()
         self.macro_thread = QThread()
@@ -3108,8 +3323,7 @@ class ClockWindow(QWidget):
                         for al in alerts_list:
                             if al.get("active", True):
                                 c_name = al.get("contract", "")
-                                if (comm_type == "沪银" and ("AG" in c_name.upper() or "银" in c_name)) or \
-                                   (comm_type == "沪金" and ("AU" in c_name.upper() or "金" in c_name)):
+                                if (comm_type == "沪银" and ("AG" in c_name.upper() or "银" in c_name)) or                                    (comm_type == "沪金" and ("AU" in c_name.upper() or "金" in c_name)):
                                     t_val = safe_float(al.get("target", 0))
                                     t_type = al.get("type", "up")
                                     
@@ -3141,7 +3355,7 @@ class ClockWindow(QWidget):
             except Exception:
                 pass
 
-            curr_price_str = "当前%s实时价: %.1f" % (comm_type, curr_p)
+            curr_price_str = '当前%s实时价: <span style="color: #ff4500; font-size: 23px; font-weight: 900;">%.1f</span>' % (comm_type, curr_p)
 
             if is_empty:
                 pnl_color = "#94a3b8"
@@ -3170,12 +3384,12 @@ class ClockWindow(QWidget):
 
             if hasattr(self, 'compact_pnl_board'):
                 html = (
-                    '<table width="100%%" cellspacing="0" cellpadding="0" style="margin: 0px; padding: 2px 0px; border-collapse: collapse;">'
-                    '<tr><td align="center" style="font-size: 18px; font-weight: bold; color: #a855f7; margin: 0px; padding: 2px 0px; border: none;">%s</td></tr>'
-                    '<tr><td align="center" style="font-size: 18px; font-weight: bold; color: %s; margin: 0px; padding: 2px 0px; border: none;">%s</td></tr>'
-                    '<tr><td align="center" style="font-size: 18px; font-weight: bold; color: #ffffff; margin: 0px; padding: 2px 0px; border: none;">%s</td></tr>'
-                    '<tr><td align="center" style="font-size: 18px; font-weight: bold; color: #f472b6; margin: 0px; padding: 2px 0px; border: none;">%s</td></tr>'
-                    '<tr><td align="center" style="font-size: 12px; font-weight: bold; color: #facc15; margin: 0px; padding: 2px 0px; border: none;">%s</td></tr>'
+                    '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; margin: 0px; padding: 2px 0px; border-collapse: collapse; line-height: 1.25;">'
+                    '<tr><td align="center" style="font-size: 16px; font-weight: bold; color: #fbbf24; padding: 2px 0px 3px 0px; border: none;">%s</td></tr>'
+                    '<tr><td align="center" style="font-size: 18px; font-weight: bold; color: %s; padding: 2px 0px 3px 0px; border: none;">%s</td></tr>'
+                    '<tr><td align="center" style="font-size: 16px; font-weight: bold; color: #f8fafc; padding: 2px 0px 3px 0px; border: none;">%s</td></tr>'
+                    '<tr><td align="center" style="font-size: 15px; font-weight: bold; color: #38bdf8; padding: 2px 0px 4px 0px; border: none;">%s</td></tr>'
+                    '<tr><td align="center" style="font-size: 11px; font-weight: bold; color: #facc15; padding: 3px 0px 1px 0px; border-top: 1px dashed rgba(255,255,255,0.12);">%s</td></tr>'
                     '</table>'
                 ) % (curr_price_str, pnl_color, pnl_str, open_str, alert_str, comm_str)
                 self.compact_pnl_board.setStyleSheet("background: transparent; border: none; padding: 0px; margin: 0px;")
@@ -3204,9 +3418,31 @@ class ClockWindow(QWidget):
         self.slv_data.update(info)
         self.update_silver_board_ui()
 
-    def on_bond30_data_updated(self, info):
-        self.bond30_data.update(info)
+    def on_btc_data_updated(self, info):
+        self.btc_data.update(info)
+        try:
+            p_now = safe_float(self.btc_data.get("price", 0.0), 0.0)
+            if p_now > 100:
+                _record_btc_real_point(time.time(), p_now)
+        except Exception:
+            pass
         self.update_silver_board_ui()
+        if hasattr(self, "active_chart_dlg") and self.active_chart_dlg is not None:
+            try:
+                if self.active_chart_dlg.isVisible() and getattr(self.active_chart_dlg, "symbol_key", "") == "BTC":
+                    self.active_chart_dlg.sync_live_quote(self.btc_data)
+                    _cut_5h = time.time() - 5 * 3600
+                    _real_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut_5h]
+                    if len(_real_5h) >= 2 and len(getattr(self.active_chart_dlg.canvas, "prices", [])) < 2:
+                        _t_list = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in _real_5h[-300:]]
+                        _p_list = [x[2] for x in _real_5h[-300:]]
+                        _a_list = [sum(_p_list[:i+1]) / (i+1) for i in range(len(_p_list))]
+                        _c_val = safe_float(self.btc_data.get("change", 0.0), 0.0)
+                        _p_last = _p_list[-1]
+                        _pre_v = (_p_last - _c_val) if (_p_last > 0 and abs(_c_val) < _p_last * 0.25) else _p_list[0]
+                        self.active_chart_dlg.on_data_ready({"times": _t_list, "prices": _p_list, "avgs": _a_list, "pre_close": _pre_v})
+            except Exception:
+                pass
 
     def on_xag_data_updated(self, info):
         self.xag_data.update(info)
@@ -3339,7 +3575,7 @@ class ClockWindow(QWidget):
         d_xag = getattr(self, 'xag_data', {"price": "51.460", "high": "51.850", "low": "51.120", "change": "-0.190", "change_pct": "-0.37%"})
         d_iau = getattr(self, 'iau_data', {"price": "74.870", "high": "75.200", "low": "74.500", "change": "-0.540", "change_pct": "-0.72%"})
         d_slv = getattr(self, 'slv_data', {"price": "46.650", "high": "47.000", "low": "46.300", "change": "-0.185", "change_pct": "-0.39%"})
-        d_bond30 = getattr(self, 'bond30_data', {"price": "116.520", "high": "116.650", "low": "116.400", "change": "+0.120", "change_pct": "+0.10%"})
+        d_btc = getattr(self, 'btc_data', {"price": "--", "high": "--", "low": "--", "change": "+0.00", "change_pct": "+0.00%"})
         
         ag_chg = safe_float(d_ag.get('change', 0))
         au_chg = safe_float(d_au.get('change', 0))
@@ -3347,7 +3583,7 @@ class ClockWindow(QWidget):
         xag_chg = safe_float(d_xag.get('change', 0))
         iau_chg = safe_float(d_iau.get('change', 0))
         slv_chg = safe_float(d_slv.get('change', 0))
-        bond30_chg = safe_float(d_bond30.get('change', 0))
+        btc_chg = safe_float(d_btc.get('change', 0))
 
         ag_color = "#ef4444" if ag_chg >= 0 else "#22c55e"
         au_color = "#ef4444" if au_chg >= 0 else "#22c55e"
@@ -3355,30 +3591,31 @@ class ClockWindow(QWidget):
         xag_color = "#ef4444" if xag_chg >= 0 else "#22c55e"
         iau_color = "#ef4444" if iau_chg >= 0 else "#22c55e"
         slv_color = "#ef4444" if slv_chg >= 0 else "#22c55e"
-        bond30_color = "#ef4444" if bond30_chg >= 0 else "#22c55e"
+        btc_color = "#ef4444" if btc_chg >= 0 else "#22c55e"
 
         def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True):
-            b_style = "border-top: 1px solid rgba(255,255,255,0.06);" if has_top_border else ""
-            a_w = f'style="color: #ffffff; text-decoration: none;" href="quote:{sym_key}"'
+            b_style = "border-top: 1px solid rgba(56, 189, 248, 0.18);" if has_top_border else ""
+            a_w = f'style="color: #e2e8f0; text-decoration: none;" href="quote:{sym_key}"'
+            a_p = f'style="color: #ffffff; text-decoration: none;" href="quote:{sym_key}"'
             a_c = f'style="color: {pct_color}; text-decoration: none;" href="quote:{sym_key}"'
             price_txt = str(d_obj.get("price", "--"))
             chg_txt = str(d_obj.get("change", "--"))
             pct_txt = str(d_obj.get("change_pct", "--"))
             return (
                 f'<tr>'
-                f'<td width="38%" valign="middle" style="font-size: 12px; font-weight: bold; color: #ffffff; padding: 3px 4px 3px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
-                f'<td width="22%" align="right" valign="middle" style="font-size: 14px; font-weight: bold; color: #ffffff; padding: 3px 6px; white-space: nowrap; {b_style}"><a {a_w}>{price_txt}</a></td>'
-                f'<td width="20%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 3px 6px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
-                f'<td width="20%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 3px 4px 3px 6px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
+                f'<td width="40%" valign="middle" style="font-size: 12px; font-weight: bold; color: #e2e8f0; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
+                f'<td width="22%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: #ffffff; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
+                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
+                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 4px 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
                 f'</tr>'
             )
 
         header_row = (
             '<tr>'
-            '<td width="38%" style="font-size: 10px; color: #64748b; padding: 1px 4px 1px 4px; border-bottom: 1px solid rgba(255,255,255,0.08);">品种名称</td>'
-            '<td width="22%" align="right" style="font-size: 10px; color: #64748b; padding: 1px 6px; border-bottom: 1px solid rgba(255,255,255,0.08);">最新价</td>'
-            '<td width="20%" align="right" style="font-size: 10px; color: #64748b; padding: 1px 6px; border-bottom: 1px solid rgba(255,255,255,0.08);">涨跌额</td>'
-            '<td width="20%" align="right" style="font-size: 10px; color: #64748b; padding: 1px 4px 1px 6px; border-bottom: 1px solid rgba(255,255,255,0.08);">涨跌幅</td>'
+            '<td width="40%" style="font-size: 10px; font-weight: bold; color: #94a3b8; padding: 2px 4px 4px 4px; border-bottom: 1px solid rgba(251, 191, 36, 0.35);">标的装甲列</td>'
+            '<td width="22%" align="right" style="font-size: 10px; font-weight: bold; color: #38bdf8; padding: 2px 5px 4px 5px; border-bottom: 1px solid rgba(251, 191, 36, 0.35); color: #fbbf24;">最新价</td>'
+            '<td width="19%" align="right" style="font-size: 10px; font-weight: bold; color: #38bdf8; padding: 2px 5px 4px 5px; border-bottom: 1px solid rgba(251, 191, 36, 0.35); color: #ef4444;">涨跌额</td>'
+            '<td width="19%" align="right" style="font-size: 10px; font-weight: bold; color: #38bdf8; padding: 2px 4px 4px 5px; border-bottom: 1px solid rgba(251, 191, 36, 0.35); color: #38bdf8;">涨跌幅</td>'
             '</tr>'
         )
 
@@ -3390,11 +3627,11 @@ class ClockWindow(QWidget):
             _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True) +
             _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True) +
             _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
-            _make_row("511090", "30年国债ETF (511090)", d_bond30, bond30_color, True)
+            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True)
         )
 
         html_text = (
-            '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, Microsoft YaHei, sans-serif; background-color: #141820; border-radius: 8px; padding: 1px 0px;">'
+            '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.2;">'
             f'{rows}'
             '</table>'
         )
@@ -3411,7 +3648,7 @@ class ClockWindow(QWidget):
             "XAG": ("伦敦银现 (AGUSDO)", "AGUSDO", self.xag_data),
             "IAU": ("IAU (LBMA黄金价格ETF)", "IAU", self.iau_data),
             "SLV": ("SLV (LBMA白银现货ETF)", "SLV", self.slv_data),
-            "511090": ("30年国债ETF鹏扬 (511090)", "511090", self.bond30_data),
+            "BTC": ("比特币 (BTCUSD)", "BTCUSD", self.btc_data),
         }
         if sym_key not in mapping:
             return
@@ -3494,10 +3731,10 @@ class ClockWindow(QWidget):
         self.is_forced_exit = True
         self.save_settings()
         
-        for worker in [getattr(self, 'ag_worker', None), getattr(self, 'au_worker', None), getattr(self, 'xau_worker', None), getattr(self, 'xag_worker', None), getattr(self, 'iau_worker', None), getattr(self, 'slv_worker', None), getattr(self, 'bond30_worker', None), getattr(self, 'macro_worker', None)]:
+        for worker in [getattr(self, 'ag_worker', None), getattr(self, 'au_worker', None), getattr(self, 'xau_worker', None), getattr(self, 'xag_worker', None), getattr(self, 'iau_worker', None), getattr(self, 'slv_worker', None), getattr(self, 'btc_worker', None), getattr(self, 'macro_worker', None)]:
             if worker:
                 worker.stop()
-            for thread in [getattr(self, 'ag_thread', None), getattr(self, 'au_thread', None), getattr(self, 'xau_thread', None), getattr(self, 'xag_thread', None), getattr(self, 'iau_thread', None), getattr(self, 'slv_thread', None), getattr(self, 'bond30_thread', None), getattr(self, 'macro_thread', None)]:
+            for thread in [getattr(self, 'ag_thread', None), getattr(self, 'au_thread', None), getattr(self, 'xau_thread', None), getattr(self, 'xag_thread', None), getattr(self, 'iau_thread', None), getattr(self, 'slv_thread', None), getattr(self, 'btc_thread', None), getattr(self, 'macro_thread', None)]:
                 if thread:
                     thread.quit()
                     thread.wait(1000)
@@ -3505,51 +3742,239 @@ class ClockWindow(QWidget):
         self.tray_icon.hide()
         QApplication.quit()
 
+    
+    def update_marquee_border(self):
+        self.marquee_step = (self.marquee_step + 1) % 360
+        colors = ["#38bdf8", "#34d399", "#fbbf24", "#f43f5e", "#c084fc", "#38bdf8"]
+        c1 = colors[(self.marquee_step // 60) % len(colors)]
+        c2 = colors[((self.marquee_step // 60) + 1) % len(colors)]
+        self.time_holiday_card.setStyleSheet(
+            "QWidget {"
+            "    background-color: #111927;"
+            "    border-radius: 8px;"
+            f"    border: 1.5px solid {c1};"
+            f"    border-top: 2px solid {c2};"
+            "}"
+        )
+
     def apply_theme(self, bg_color, time_color, card_bg, accent):
         self.current_bg_color = bg_color
         self.current_time_color = time_color
         self.current_card_bg = card_bg
         self.current_accent = accent
 
-        self.container.setStyleSheet("QWidget#MainContainer { background-color: %s; border-radius: 12px; border: none; }" % bg_color)
+        is_mecha = (bg_color.lower() == "#090d16")
+        is_neon = (bg_color.lower() == "#0d1117")
+        if is_neon:
+            self.container.setStyleSheet(
+                "QWidget#MainContainer {"
+                "    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #161b22, stop:0.5 #0d1117, stop:1 #010409);"
+                "    border-radius: 8px;"
+                "    border: 1px solid rgba(56, 189, 248, 0.65);"
+                "    border-top: 2px solid rgba(56, 189, 248, 0.95);"
+                "    border-bottom: 2px solid rgba(244, 63, 94, 0.85);"
+                "}"
+            )
+            neon_card_bg = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #21262d, stop:1 #161b22)"
+            self.time_holiday_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.55); border-top: 1px solid rgba(56, 189, 248, 0.90); }" % neon_card_bg)
+            self.silver_board.setStyleSheet("QLabel { background: %s; border-radius: 6px; padding: 4px; border: 1px solid rgba(52, 211, 153, 0.45); border-left: 2px solid rgba(56, 189, 248, 0.85); }" % neon_card_bg)
+            self.status_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45); border-left: 2px solid rgba(244, 63, 94, 0.85); }" % neon_card_bg)
+            if hasattr(self, "compact_pnl_card"):
+                self.compact_pnl_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(250, 204, 21, 0.55); border-right: 2px solid rgba(52, 211, 153, 0.75); }" % neon_card_bg)
+            if hasattr(self, "macro_board"):
+                self.macro_board.setStyleSheet("QLabel { background: %s; border-radius: 6px; padding: 4px 6px; border: 1px solid rgba(56, 189, 248, 0.45); border-bottom: 1px solid rgba(192, 132, 252, 0.75); }" % neon_card_bg)
+            if hasattr(self, "visor_glow"):
+                self.visor_glow.setColor(QColor(56, 189, 248, 180))
+        elif is_mecha:
+            armor_grad = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1c273a, stop:0.18 #111927, stop:1 #0b101b)"
+            self.time_holiday_card.setStyleSheet(
+                "QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.45); border-top: 1px solid rgba(251, 191, 36, 0.80); }" % armor_grad
+            )
+            self.silver_board.setStyleSheet(
+                "QLabel { background: %s; border-radius: 6px; padding: 4px 4px; border: 1px solid rgba(148, 163, 184, 0.32); border-left: 2px solid rgba(56, 189, 248, 0.65); }" % armor_grad
+            )
+            self.status_card.setStyleSheet(
+                "QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.32); border-left: 2px solid rgba(239, 68, 68, 0.75); }" % armor_grad
+            )
+            if hasattr(self, "compact_pnl_card"):
+                self.compact_pnl_card.setStyleSheet(
+                    "QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.45); border-right: 2px solid rgba(239, 68, 68, 0.75); }" % armor_grad
+                )
+            if hasattr(self, "macro_board"):
+                self.macro_board.setStyleSheet(
+                    "QLabel { background: %s; border-radius: 6px; padding: 4px 6px; border: 1px solid rgba(148, 163, 184, 0.32); border-bottom: 1px solid rgba(56, 189, 248, 0.55); }" % armor_grad
+                )
+            if hasattr(self, "visor_glow"):
+                self.visor_glow.setColor(QColor(251, 191, 36, 155))
+        else:
+            self.container.setStyleSheet(
+                "QWidget#MainContainer {"
+                "    background-color: %s;"
+                "    border-radius: 12px;"
+                "    border: 1px solid rgba(56, 189, 248, 0.55);"
+                "}" % bg_color
+            )
+            self.time_holiday_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
+            self.silver_board.setStyleSheet("QLabel { background-color: %s; border-radius: 8px; padding: 4px 4px; border: 1px solid rgba(52, 211, 153, 0.35); }" % card_bg)
+            self.status_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
+            if hasattr(self, "compact_pnl_card"):
+                self.compact_pnl_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(250, 204, 21, 0.40); }" % card_bg)
+            if hasattr(self, "macro_board"):
+                self.macro_board.setStyleSheet("QLabel { background-color: %s; border-radius: 8px; padding: 4px 6px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
+            if hasattr(self, "visor_glow"):
+                c = QColor(time_color)
+                c.setAlpha(120)
+                self.visor_glow.setColor(c)
+
         self.update_clock()
 
-        self.time_holiday_card.setStyleSheet("QWidget { background-color: transparent; border: none; }")
-        self.silver_board.setStyleSheet("QLabel { background-color: %s; border-radius: 8px; padding: 2px 0px; border: 1px solid rgba(255,255,255,0.06); }" % card_bg)
-        self.status_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06); }" % card_bg)
+    def _get_top_center_x(self, width):
+        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
+        return screen.left() + max(0, (screen.width() - width) // 2)
+
+    def _get_expanded_size(self):
+        # 1. 先解除外层与内部容器的尺寸上下限锁定，避免 sizeHint 被压扁或撑爆
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        if hasattr(self, 'container') and self.container is not None:
+            self.container.setMinimumSize(0, 0)
+            self.container.setMaximumSize(16777215, 16777215)
+            if self.container.layout():
+                self.container.layout().setContentsMargins(10, 8, 10, 10)
+                self.container.layout().setSpacing(7)
+                self.container.layout().invalidate()
+                self.container.layout().activate()
+        if self.layout():
+            self.layout().invalidate()
+            self.layout().activate()
+        QApplication.processEvents()
+
+        # 2. 基于当前所有可见子面板真实内容动态计算展开宽度与高度（兼容屏幕可用高度上限与安全边距）
+        target_w = 366
+        hint_h = self.sizeHint().height()
+        if hasattr(self, 'container') and self.container is not None and self.layout():
+            m = self.layout().contentsMargins()
+            c_hint_h = self.container.sizeHint().height()
+            hint_h = max(hint_h, c_hint_h + m.top() + m.bottom())
+        if hint_h <= 120:
+            hint_h = 740
+        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
+        max_avail_h = max(240, screen.height() - 24)
+        target_h = min(hint_h, max_avail_h)
+        return target_w, target_h
+
+    def _set_dock_widgets_visible(self, visible):
+        dock_cards = ('time_holiday_card', 'status_card', 'silver_board', 'compact_pnl_card', 'macro_board')
+        if not visible:
+            # 收起顺序：先隐藏子面板 -> 再收紧容器与主窗口尺寸限制 -> 最后刷新布局
+            for w_name in dock_cards:
+                w = getattr(self, w_name, None)
+                if w is not None:
+                    w.setVisible(False)
+            if hasattr(self, 'container') and self.container is not None:
+                self.container.setMinimumSize(0, 0)
+                self.container.setMaximumSize(16777215, 42)
+                if self.container.layout():
+                    self.container.layout().setContentsMargins(10, 4, 10, 4)
+                    self.container.layout().setSpacing(0)
+                    self.container.layout().invalidate()
+                    self.container.layout().activate()
+            if self.layout():
+                self.layout().invalidate()
+                self.layout().activate()
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 54)
+        else:
+            # 展开顺序：先彻底释放主窗口与容器的 min/max 限制并恢复边距 -> 再逐个显示子面板 -> 最后刷新布局
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)
+            if hasattr(self, 'container') and self.container is not None:
+                self.container.setMinimumSize(0, 0)
+                self.container.setMaximumSize(16777215, 16777215)
+                if self.container.layout():
+                    self.container.layout().setContentsMargins(10, 8, 10, 10)
+                    self.container.layout().setSpacing(7)
+            for w_name in dock_cards:
+                w = getattr(self, w_name, None)
+                if w is not None:
+                    w.setVisible(True)
+            if hasattr(self, 'container') and self.container is not None and self.container.layout():
+                self.container.layout().invalidate()
+                self.container.layout().activate()
+            if self.layout():
+                self.layout().invalidate()
+                self.layout().activate()
+
+    def _apply_dock_geometry(self, x, y, w, h):
+        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
+        # 兼容 Windows DPI/DWM 边框与底部任务栏可用高度，避免 setGeometry 因高度超出可用区域或 min/max 约束冲突而触发警告
+        max_avail_h = max(240, screen.height() - 24)
+        w = max(366, int(w))
+        h = int(h)
+        if self.is_docked and h <= 60:
+            h = max(36, min(h, 54))
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)
+            if hasattr(self, 'container') and self.container is not None:
+                self.container.setMinimumSize(0, 0)
+                self.container.setMaximumSize(16777215, 16777215)
+            x = max(screen.left(), min(int(x), screen.right() - w + 1))
+            y = screen.top()
+            self.setGeometry(x, y, w, h)
+        else:
+            h = max(200, min(h, max_avail_h))
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)
+            if hasattr(self, 'container') and self.container is not None:
+                self.container.setMinimumSize(0, 0)
+                self.container.setMaximumSize(16777215, 16777215)
+            x = max(screen.left(), min(int(x), screen.right() - w + 1))
+            y = max(screen.top(), min(int(y), screen.top() + max(0, screen.height() - h)))
+            self.setGeometry(x, y, w, h)
+
+    def _expand_dock_now(self):
+        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
+        top_y = screen.top()
+        self._set_dock_widgets_visible(True)
+        full_w, full_h = self._get_expanded_size()
+        expand_x = self._get_top_center_x(full_w)
+        self._apply_dock_geometry(expand_x, top_y, full_w, full_h)
+
+    def _collapse_dock_now(self):
+        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
+        top_y = screen.top()
+        docked_h = 54
+        docked_w = 366
+        self._set_dock_widgets_visible(False)
+        docked_x = self._get_top_center_x(docked_w)
+        self._apply_dock_geometry(docked_x, top_y, docked_w, docked_h)
 
     def toggle_dock(self):
-        screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
-        screen_w = screen.width()
         if not self.is_docked:
             self.normal_geometry = self.geometry()
-            docked_w = 38
-            self.setGeometry(screen_w - docked_w, self.y(), docked_w, self.height())
             self.is_docked = True
-            self.dock_btn.setText("▶")
+            self.dock_btn.setText("▼")
+            self._collapse_dock_now()
         else:
-            if not self.normal_geometry.isNull():
-                self.setGeometry(self.normal_geometry)
-            else:
-                self.resize(340, 726)
             self.is_docked = False
-            self.dock_btn.setText("◀")
+            self.dock_btn.setText("▲")
+            self._expand_dock_now()
         self.save_settings()
 
     def enterEvent(self, event):
         if self.is_docked:
-            screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
-            screen_w = screen.width()
-            full_w = self.normal_geometry.width() if not self.normal_geometry.isNull() else 340
-            self.setGeometry(screen_w - full_w, self.y(), full_w, self.height())
+            # 仅在鼠标确实从外部进入停靠条且当前处于收起态时自动展开
+            if self.height() <= 60 and self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+                self._expand_dock_now()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         if self.is_docked:
-            screen = self.screen().availableGeometry() if hasattr(self, 'screen') else QApplication.desktop().screenGeometry(self)
-            screen_w = screen.width()
-            docked_w = 38
-            self.setGeometry(screen_w - docked_w, self.y(), docked_w, self.height())
+            # 防止鼠标在内部子控件间移动或弹出子菜单时误触发折叠
+            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+                super().leaveEvent(event)
+                return
+            self._collapse_dock_now()
         super().leaveEvent(event)
 
     def toggle_lock(self):
@@ -3596,7 +4021,8 @@ class ClockWindow(QWidget):
                 d = s // 86400
                 h = (s % 86400) // 3600
                 m = (s % 3600) // 60
-                return False, "贵金属期货：周末休市", f"距开盘 {d}天 {h:02d}时{m:02d}分"
+                tomorrow_tip = "明天周日休市 · " if weekday == 5 else ""
+                return False, "贵金属期货：周末休市", f"{tomorrow_tip}距下周一开盘 {d}天 {h:02d}时{m:02d}分"
 
             s_m_open = datetime.datetime.combine(now.date(), datetime.time(9, 0))
             s_m_rest_start = datetime.datetime.combine(now.date(), datetime.time(10, 15))
@@ -3637,9 +4063,17 @@ class ClockWindow(QWidget):
                 s = int(diff.total_seconds())
                 return True, "贵金属期货：交易中 (Live)", f"距收盘 {s//3600:02d}:{(s%3600)//60:02d}:{s%60:02d}"
             elif datetime.time(15, 0) < t < datetime.time(21, 0):
+                if weekday == 4:
+                    next_open = datetime.datetime.combine(now.date() + datetime.timedelta(days=3), datetime.time(9, 0))
+                    diff = next_open - now
+                    s = int(diff.total_seconds())
+                    d = s // 86400
+                    h = (s % 86400) // 3600
+                    m = (s % 3600) // 60
+                    return False, "贵金属期货：周末休市", f"明天周六休市 · 距下周一开盘 {d}天 {h:02d}时{m:02d}分"
                 diff = s_n_open - now
                 s = int(diff.total_seconds())
-                return False, "贵金属期货：日间休市", f"距开盘 {s//3600:02d}:{(s%3600)//60:02d}:{s%60:02d}"
+                return False, "贵金属期货：日间休市", f"距夜盘开盘 {s//3600:02d}:{(s%3600)//60:02d}:{s%60:02d}"
             elif datetime.time(21, 0) <= t <= datetime.time(23, 59, 59):
                 diff = s_n_close - now
                 s = int(diff.total_seconds())
@@ -3654,7 +4088,8 @@ class ClockWindow(QWidget):
                 d = s // 86400
                 h = (s % 86400) // 3600
                 m = (s % 3600) // 60
-                return False, "股市：周末休市", f"距开盘 {d}天 {h:02d}时{m:02d}分"
+                tomorrow_tip = "明天周日休市 · " if weekday == 5 else ""
+                return False, "股市：周末休市", f"{tomorrow_tip}距下周一开盘 {d}天 {h:02d}时{m:02d}分"
                 
             s_m_open = datetime.datetime.combine(now.date(), datetime.time(9, 30))
             s_m_close = datetime.datetime.combine(now.date(), datetime.time(11, 30))
@@ -3678,12 +4113,21 @@ class ClockWindow(QWidget):
                 s = int(diff.total_seconds())
                 return True, "股市：交易中 (Live)", f"距收盘 {s//3600:02d}:{(s%3600)//60:02d}:{s%60:02d}"
             else:
-                next_open = datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time(9, 30))
-                diff = next_open - now
-                s = int(diff.total_seconds())
-                h = s // 3600
-                m = (s % 3600) // 60
-                return False, "股市：已收盘", f"距开盘 {h:02d}时{m:02d}分"
+                if weekday == 4:
+                    next_open = datetime.datetime.combine(now.date() + datetime.timedelta(days=3), datetime.time(9, 30))
+                    diff = next_open - now
+                    s = int(diff.total_seconds())
+                    d = s // 86400
+                    h = (s % 86400) // 3600
+                    m = (s % 3600) // 60
+                    return False, "股市：已收盘", f"明天周六休市 · 距下周一开盘 {d}天 {h:02d}时{m:02d}分"
+                else:
+                    next_open = datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time(9, 30))
+                    diff = next_open - now
+                    s = int(diff.total_seconds())
+                    h = s // 3600
+                    m = (s % 3600) // 60
+                    return False, "股市：已收盘", f"距开盘 {h:02d}时{m:02d}分"
                 
         return False, "已休市", ""
 
@@ -3695,13 +4139,21 @@ class ClockWindow(QWidget):
         date_str = now.strftime("%Y年%m月%d日") + " " + week_days[now.weekday()]
         self.update_next_holiday(now)
         
+        self.hud_pulse_on = not getattr(self, 'hud_pulse_on', True)
+        pulse_dot = '<span style="color: #ef4444;">●</span>' if self.hud_pulse_on else '<span style="color: #7f1d1d;">●</span>'
+        amber_dot = '<span style="color: #fbbf24;">◆</span>' if self.hud_pulse_on else '<span style="color: #b45309;">◆</span>'
+
+        colors_rainbow = ["#f43f5e", "#fbbf24", "#34d399", "#38bdf8", "#38bdf8", "#c084fc", "#f43f5e", "#fbbf24"]
+        colored_time = "".join(f'<span style="color: {colors_rainbow[(i + now.second) % len(colors_rainbow)]};">{ch}</span>' for i, ch in enumerate(time_str))
+
         html = (
-            '<table width="100%%" cellspacing="0" cellpadding="0" style="margin: 0px; padding: 0px; border-collapse: collapse; line-height: 1.0;">'
-            '<tr><td align="center" style="font-size: 32px; font-weight: bold; font-family: Consolas, monospace; color: #ffffff; padding: 0px; margin: 0px; border: none;">%s</td></tr>'
-            '<tr><td align="center" style="font-size: 13px; font-family: sans-serif; color: %s; padding: 1px 0px 0px 0px; margin: 0px; border: none;">%s</td></tr>'
-            '<tr><td align="center" style="font-size: 13px; font-weight: bold; font-family: "Microsoft YaHei", sans-serif; color: #ffffff; padding: 1px 0px 0px 0px; margin: 0px; border: none;"><span style="color: #ffffff;">%s</span></td></tr>'
+            '<table width="100%%" cellspacing="0" cellpadding="0" style="margin: 0px; padding: 0px; border-collapse: collapse; line-height: 1.2;">'
+            '<tr><td align="center" style="font-size: 9px; font-weight: bold; font-family: Consolas, monospace; color: #94a3b8; letter-spacing: 2px; padding: 0px; border: none;">%s VISOR HUD // CHRONO-SYNC %s</td></tr>'
+            '<tr><td align="center" style="font-size: 31px; font-weight: bold; font-family: Consolas, monospace; letter-spacing: 2px; padding: 0px 0px 2px 0px; margin: 0px; border: none;">%s</td></tr>'
+            '<tr><td align="center" style="font-size: 12px; font-weight: bold; font-family: Consolas, \'Microsoft YaHei\', sans-serif; color: #e2e8f0; padding: 1px 0px 2px 0px; margin: 0px; border: none;">%s</td></tr>'
+            '<tr><td align="center" style="font-size: 12px; font-weight: bold; font-family: \'Microsoft YaHei\', sans-serif; color: #38bdf8; padding: 2px 0px 1px 0px; margin: 0px; border-top: 1px dashed rgba(251, 191, 36, 0.25);">%s</td></tr>'
             '</table>'
-        ) % (time_str, self.current_time_color, date_str, getattr(self, 'cached_holiday_text', '距离下一节假日：元旦'))
+        ) % (amber_dot, pulse_dot, colored_time, date_str, getattr(self, 'cached_holiday_text', '距离下一节假日：元旦'))
         
         self.time_holiday_board.setText(html)
         self.update_macro_countdown(now)
@@ -3709,10 +4161,12 @@ class ClockWindow(QWidget):
         is_a_open, a_status, a_countdown = self.get_market_countdown(now, market_type="A")
         is_ag_open, ag_status, ag_countdown = self.get_market_countdown(now, market_type="AG")
         
+        a_led = pulse_dot if is_a_open else '<span style="color: #64748b;">●</span>'
+        ag_led = pulse_dot if is_ag_open else '<span style="color: #64748b;">●</span>'
         ag_cd_str = f" ({ag_countdown})" if ag_countdown else ""
         a_cd_str = f" ({a_countdown})" if a_countdown else ""
-        self.stock_status_label.setText(f"{a_status}  <span style='color: #ffffff; font-size: 11px;'>{a_cd_str}</span>")
-        self.silver_status_label.setText(f"{ag_status}  <span style='color: #ffffff; font-size: 11px;'>{ag_cd_str}</span>")
+        self.stock_status_label.setText(f"{a_led} <span style='color: #e2e8f0;'>{a_status}</span> <span style='color: #fbbf24; font-size: 11px;'>{a_cd_str}</span>")
+        self.silver_status_label.setText(f"{ag_led} <span style='color: #38bdf8;'>{ag_status}</span> <span style='color: #fbbf24; font-size: 11px;'>{ag_cd_str}</span>")
 
     def on_macro_results_updated(self, results):
         self.macro_results.update(results)
@@ -3743,72 +4197,116 @@ class ClockWindow(QWidget):
 
         if upcoming:
             rows_html = ""
-            for ev, diff in upcoming:
-                total_sec = int(diff.total_seconds())
+            for idx, (ev, diff) in enumerate(upcoming):
                 ev_name = ev["name"]
-                res_str = self.macro_results.get(ev_name, "")
+                b_top = "border-top: 1px dashed rgba(255,255,255,0.12);" if idx > 0 else ""
+                a_link = f'<a href="macro:{ev_name}" style="color: #e2e8f0; text-decoration: none;">{ev_name}</a>'
                 
-                if total_sec <= 0:
-                    next_t = ev.get("next_time")
-                    next_cd_html = ""
-                    if next_t:
-                        next_sec = max(0, int((next_t - now).total_seconds()))
-                        next_cd_html = ' <span style="color: #94a3b8;">| 下期:%s</span>' % _fmt_cd(next_sec)
-                    if res_str:
-                        right_html = '<span style="color: #facc15;">%s</span>%s' % (res_str, next_cd_html)
-                    else:
-                        right_html = '<span style="color: #38bdf8;">已到点，正在极速抓取消息...</span>%s' % next_cd_html
+                if diff.total_seconds() <= 0:
+                    res_str = self.macro_results.get(ev_name, "已公布: 数据正在同步中")
+                    rows_html += (
+                        f'<tr>'
+                        f'<td align="left" width="42%" style="font-size: 11px; font-weight: bold; color: #e2e8f0; padding: 3px 2px; {b_top}">{a_link}</td>'
+                        f'<td align="right" width="58%" style="font-size: 12px; font-weight: bold; color: #38bdf8; padding: 3px 2px; {b_top}">{res_str}</td>'
+                        f'</tr>'
+                    )
                 else:
-                    right_html = _fmt_cd(total_sec)
-                
-                rows_html += (
-                    '<tr>'
-                    '<td style="font-size: 11px; color: #ffffff; font-weight: bold; padding: 1px 3px; margin: 0px;"><a style="color: #ffffff; text-decoration: none;" href="macro:%s">%s</a></td>'
-                    '<td align="right" style="font-size: 11px; font-weight: bold; color: #ffffff; padding: 1px 3px; margin: 0px;"><a style="color: #ffffff; text-decoration: none;" href="macro:%s">%s</a></td>'
-                    '</tr>'
-                ) % (ev_name, ev_name, ev_name, right_html)
-
-            html_text = '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, monospace; background-color: #141820; border-radius: 6px; padding: 1px 2px; line-height: 0.9;">%s</table>' % rows_html
-            self.macro_board.setText(html_text)
+                    sec = int(diff.total_seconds())
+                    cd_main = _fmt_cd(sec)
+                    next_ev_dt = ev.get("next_time")
+                    if next_ev_dt:
+                        next_sec = int((next_ev_dt - now).total_seconds())
+                        cd_str = f"{cd_main} <span style='color: #64748b; font-size: 10px;'>(下次: {_fmt_cd(next_sec)})</span>"
+                    else:
+                        cd_str = cd_main
+                    rows_html += (
+                        f'<tr>'
+                        f'<td align="left" width="42%" style="font-size: 11px; font-weight: bold; color: #e2e8f0; padding: 3px 2px; {b_top}">{a_link}</td>'
+                        f'<td align="right" width="58%" style="font-size: 11px; font-weight: bold; color: #fbbf24; padding: 3px 2px; {b_top}">{cd_str}</td>'
+                        f'</tr>'
+                    )
+                    
+            html = (
+                '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; border-collapse: collapse; line-height: 1.25;">'
+                '<tr><td colspan="2" align="center" style="font-size: 11px; font-weight: bold; color: #fbbf24; padding: 1px 0px 3px 0px; border-bottom: 1px solid rgba(251, 191, 36, 0.35);">🌐 全球宏观经济重磅事件 (点击查看详情)</td></tr>'
+                f'{rows_html}'
+                '</table>'
+            )
+            self.macro_board.setText(html)
         else:
-            self.macro_board.setText("宏观事件：暂无近期安排")
+            self.macro_board.setText("<span style='color: #94a3b8; font-size: 11px;'>暂无近期重磅宏观事件</span>")
 
     def update_next_holiday(self, now):
-        today_date = now.date()
-        next_date_str = None
-        next_reason = None
-        days_diff = 9999
-
-        sorted_dates = sorted(HOLIDAY_SCHEDULE.keys())
-        for d_str in sorted_dates:
-            d_obj = datetime.datetime.strptime(d_str, "%Y-%m-%d").date()
-            if d_obj >= today_date:
-                info = HOLIDAY_SCHEDULE[d_str]
-                types = info.get("types", []) if isinstance(info, dict) else info
-                if "A" in types or "AG" in types:
-                    diff = (d_obj - today_date).days
-                    next_date_str = d_str
-                    next_reason = info.get("reason", "休st") if isinstance(info, dict) else "休市"
-                    days_diff = diff
-                    break
-
-        if next_date_str:
-            clean_reason = next_reason.replace("休市", "").replace("假期", "").strip()
-            if not clean_reason:
-                clean_reason = "节假日"
-            self.cached_holiday_text = "距离下一节假日：%s (%d天)" % (clean_reason, days_diff)
-        else:
-            self.cached_holiday_text = "距离下一节假日：暂无近期安排"
+        today = now.date()
+        holidays = [
+            (datetime.date(2026, 1, 1), "元旦"),
+            (datetime.date(2026, 2, 17), "春节"),
+            (datetime.date(2026, 4, 5), "清明节"),
+            (datetime.date(2026, 5, 1), "劳动节"),
+            (datetime.date(2026, 6, 19), "端午节"),
+            (datetime.date(2026, 9, 25), "中秋节"),
+            (datetime.date(2026, 10, 1), "国庆节"),
+            (datetime.date(2027, 1, 1), "元旦"),
+            (datetime.date(2027, 2, 6), "春节"),
+            (datetime.date(2027, 4, 5), "清明节"),
+            (datetime.date(2027, 5, 1), "劳动节"),
+            (datetime.date(2027, 6, 9), "端午节"),
+            (datetime.date(2027, 9, 15), "中秋节"),
+            (datetime.date(2027, 10, 1), "国庆节")
+        ]
+        
+        for h_date, h_name in holidays:
+            if h_date >= today:
+                days_left = (h_date - today).days
+                if days_left == 0:
+                    self.cached_holiday_text = f"🎉 今天是 {h_name}！"
+                else:
+                    self.cached_holiday_text = f"距离下一节假日「{h_name}」还有 {days_left} 天"
+                break
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and not self.is_locked:
+        if event.button() == Qt.LeftButton:
+            if self.is_locked:
+                event.ignore()
+                return
             self.drag_position = event.globalPos() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event):
-        if event.buttons() == Qt.LeftButton and not self.is_locked:
+        if self.is_locked:
+            event.ignore()
+            return
+        if event.buttons() == Qt.LeftButton and not self.drag_position.isNull():
             self.move(event.globalPos() - self.drag_position)
             event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if not self.is_locked and not self.drag_position.isNull():
+            self.save_settings()
+        self.drag_position = QPoint()
+        event.accept()
+
+
+def _install_qt_geometry_warning_filter():
+    try:
+        from PyQt5.QtCore import qInstallMessageHandler
+        prev_handler = None
+
+        def _handler(mode, context, message):
+            if message and "QWindowsWindow::setGeometry: Unable to set geometry" in message:
+                return
+            if prev_handler is not None:
+                prev_handler(mode, context, message)
+            else:
+                try:
+                    sys.__stderr__.write(message + "\n")
+                except Exception:
+                    pass
+
+        prev_handler = qInstallMessageHandler(_handler)
+    except Exception:
+        pass
+
 
 if __name__ == "__main__":
     try:
@@ -3816,6 +4314,7 @@ if __name__ == "__main__":
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     except Exception:
         pass
+    _install_qt_geometry_warning_filter()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     window = ClockWindow()
