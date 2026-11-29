@@ -65,21 +65,29 @@ def log_error(err, context_msg=""):
 
 def cleanup_cache():
     try:
-        if not os.path.exists(CONFIG_DIR):
+        # 改为只清理专用缓存目录中的明确缓存文件，绝不能删除源码、配置、预警数据或其他用户文件
+        cache_dir = os.path.expanduser("~/.market_clock_cache")
+        if not os.path.exists(cache_dir):
             return
             
         now_ts = datetime.datetime.now().timestamp()
         expire_seconds = 30 * 24 * 3600
         
-        for filename in os.listdir(CONFIG_DIR):
-            filepath = os.path.join(CONFIG_DIR, filename)
-            if os.path.isfile(filepath) and not filename.endswith("error.log"):
-                file_mtime = os.path.getmtime(filepath)
-                if now_ts - file_mtime > expire_seconds:
-                    try:
-                        os.remove(filepath)
-                    except Exception:
-                        pass
+        # 定义允许清理的明确缓存文件扩展名或前缀
+        allowed_extensions = (".tmp", ".cache", ".bak")
+        
+        for filename in os.listdir(cache_dir):
+            filepath = os.path.join(cache_dir, filename)
+            if os.path.isfile(filepath):
+                # 仅清理明确符合缓存特征的文件（例如以 .tmp / .cache 结尾，或临时生成的非核心配置数据）
+                # 严格排除 config.json, price_alerts.json 等配置和预警数据
+                if filename.lower().endswith(allowed_extensions) and filename.lower() not in ("config.json", "price_alerts.json"):
+                    file_mtime = os.path.getmtime(filepath)
+                    if now_ts - file_mtime > expire_seconds:
+                        try:
+                            os.remove(filepath)
+                        except Exception:
+                            pass
     except Exception as e:
         log_error(e, "CleanupCache")
 
@@ -3791,15 +3799,40 @@ class ClockWindow(QWidget):
         self.is_forced_exit = True
         self.save_settings()
         
-        for worker in [getattr(self, 'ag_worker', None), getattr(self, 'au_worker', None), getattr(self, 'xau_worker', None), getattr(self, 'xag_worker', None), getattr(self, 'iau_worker', None), getattr(self, 'slv_worker', None), getattr(self, 'btc_worker', None), getattr(self, 'macro_worker', None)]:
+        workers_threads = [
+            ('ag_worker', 'ag_thread'),
+            ('au_worker', 'au_thread'),
+            ('xau_worker', 'xau_thread'),
+            ('xag_worker', 'xag_thread'),
+            ('iau_worker', 'iau_thread'),
+            ('slv_worker', 'slv_thread'),
+            ('btc_worker', 'btc_thread'),
+            ('macro_worker', 'macro_thread')
+        ]
+        
+        for w_name, t_name in workers_threads:
+            worker = getattr(self, w_name, None)
+            thread = getattr(self, t_name, None)
             if worker:
-                worker.stop()
-            for thread in [getattr(self, 'ag_thread', None), getattr(self, 'au_thread', None), getattr(self, 'xau_thread', None), getattr(self, 'xag_thread', None), getattr(self, 'iau_thread', None), getattr(self, 'slv_thread', None), getattr(self, 'btc_thread', None), getattr(self, 'macro_thread', None)]:
-                if thread:
+                try:
+                    worker.stop()
+                except Exception:
+                    pass
+            if thread:
+                try:
                     thread.quit()
-                    thread.wait(1000)
+                    if not thread.wait(800):
+                        thread.terminate()
+                        thread.wait(200)
+                except Exception:
+                    pass
+                setattr(self, w_name, None)
+                setattr(self, t_name, None)
 
-        self.tray_icon.hide()
+        try:
+            self.tray_icon.hide()
+        except Exception:
+            pass
         QApplication.quit()
 
     
