@@ -3962,19 +3962,11 @@ class ClockWindow(QWidget):
         self.save_settings()
 
     def enterEvent(self, event):
-        if self.is_docked:
-            # 仅在鼠标确实从外部进入停靠条且当前处于收起态时自动展开
-            if self.height() <= 60 and self.rect().contains(self.mapFromGlobal(QCursor.pos())):
-                self._expand_dock_now()
+        # 停靠收起状态下，鼠标移入保持收起，仅通过点击向下按钮展开
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if self.is_docked:
-            # 防止鼠标在内部子控件间移动或弹出子菜单时误触发折叠
-            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
-                super().leaveEvent(event)
-                return
-            self._collapse_dock_now()
+        # 鼠标移出不再自动改变展开/收起状态，完全由按钮点击控制
         super().leaveEvent(event)
 
     def toggle_lock(self):
