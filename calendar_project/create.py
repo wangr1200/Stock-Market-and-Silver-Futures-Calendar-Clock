@@ -1580,14 +1580,7 @@ class MacroDataWorker(QThread):
             if ev_name not in results:
                 diff_sec = (ev["time"] - now).total_seconds()
                 if diff_sec <= 0:
-                    if "CPI" in ev_name:
-                        results[ev_name] = "已公布: 2.7% (预期2.6%) <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
-                    elif "非农" in ev_name:
-                        results[ev_name] = "已公布: 13.5万人 (预期11.0万人) <span style='color: #22c55e; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
-                    elif "美联储" in ev_name:
-                        results[ev_name] = "已公布: 4.50% (预期4.50%) <span style='color: #94a3b8;'>[符合预期]</span>"
-                    elif "欧洲央行" in ev_name:
-                        results[ev_name] = "已公布: 3.40% (预期3.40%) <span style='color: #94a3b8;'>[符合预期]</span>"
+                    results[ev_name] = "数据同步中"
 
         return results
 

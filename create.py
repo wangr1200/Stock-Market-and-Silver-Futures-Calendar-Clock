@@ -63,6 +63,23 @@ def log_error(err, context_msg=""):
     except Exception:
         pass
 
+# ================= HTTP 连接复用 =================
+# 行情后台是 7 个线程轮询，原先每次请求都新建 TCP/TLS 连接（握手 100~300ms），
+# 开盘高峰期等于白耗时间。这里给每个线程一个带连接池的 Session，长连接复用。
+_http_local = __import__("threading").local()
+
+def http():
+    """返回当前线程专属的 requests.Session（连接池复用，不跨线程共享）。"""
+    sess = getattr(_http_local, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=8, pool_block=False)
+        sess.mount("http://", adapter)
+        sess.mount("https://", adapter)
+        _http_local.session = sess
+    return sess
+
+
 def cleanup_cache():
     try:
         # 改为只清理专用缓存目录中的明确缓存文件，绝不能删除源码、配置、预警数据或其他用户文件
@@ -774,7 +791,8 @@ class PriceAlertDialog(QDialog):
                 alerts = json.load(f)
 
             import base64
-            GITHUB_TOKEN = "ghp_zZ5zkMZBqNoG0ryPkNNjvuaxbvTYX11Flz0"
+            # 凭据不再写进源码：从用户环境变量 GITHUB_TOKEN 读取（细粒度 token，仅本仓库 Contents 读写）
+            GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
             REPO = "wangr1200/Stock-Market-and-Silver-Futures-Calendar-Clock"
             FILE_PATH = "price_alerts.json"
             
@@ -786,8 +804,8 @@ class PriceAlertDialog(QDialog):
             
             cloud_success = False
             try:
-                res = requests.get(url_api, headers=headers, timeout=10)
-                if res.status_code == 200:
+                res = http().get(url_api, headers=headers, timeout=10) if GITHUB_TOKEN else None
+                if res is not None and res.status_code == 200:
                     file_sha = res.json().get("sha")
                     json_str = json.dumps(alerts, ensure_ascii=False, indent=2)
                     content_encoded = base64.b64encode(json_str.encode("utf-8")).decode("utf-8")
@@ -796,7 +814,7 @@ class PriceAlertDialog(QDialog):
                         "content": content_encoded,
                         "sha": file_sha
                     }
-                    put_res = requests.put(url_api, headers=headers, json=payload, timeout=10)
+                    put_res = http().put(url_api, headers=headers, json=payload, timeout=10)
                     if put_res.status_code in [200, 201]:
                         cloud_success = True
             except Exception as api_err:
@@ -870,7 +888,7 @@ class PriceAlertDialog(QDialog):
                 "> 云端监控进程将在下一轮（5分钟内）自动应用最新规则。"
             ) % (now_str, len(alerts), sync_status_txt, alerts_summary)
 
-            response = requests.post(url, data={"title": title, "desp": desp}, timeout=10)
+            response = http().post(url, data={"title": title, "desp": desp}, timeout=10)
             if response.status_code == 200:
                 res_json = response.json()
                 if res_json.get("code") == 0:
@@ -1137,7 +1155,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 ts = int(time.time() * 1000)
                 url = "https://hq.sinajs.cn/list=nf_%s0,nf_%s0&_=%d" % (PREFIX_UP, prefix, ts)
                 headers = {'Referer': 'https://finance.sina.com.cn', 'User-Agent': 'Mozilla/5.0'}
-                r = requests.get(url, headers=headers, timeout=2.5)
+                r = http().get(url, headers=headers, timeout=2.5)
                 if r.status_code == 200:
                     r.encoding = 'gbk'
                     for line in r.text.split(';'):
@@ -1180,7 +1198,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
             try:
                 for secid in ['113.%s0' % PREFIX_UP, '113.%s0' % prefix, '113.%s9999' % PREFIX_UP, '113.%s9999' % prefix]:
                     url_em = 'https://push2.eastmoney.com/api/qt/stock/get?secid=%s&fields=f43,f44,f45,f46,f47,f48,f60,f169,f170' % secid
-                    resp = requests.get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=2.5)
+                    resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=2.5)
                     if resp.status_code == 200:
                         jdata = resp.json()
                         edata = jdata.get('data')
@@ -1218,7 +1236,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 ts = int(time.time() * 1000)
                 url = 'https://hq.sinajs.cn/list=nf_%s0,nf_%s0&_=%d' % (PREFIX_UP, prefix, ts)
                 headers = {'Referer': 'https://finance.sina.com.cn', 'User-Agent': 'Mozilla/5.0'}
-                r = requests.get(url, headers=headers, timeout=2.5)
+                r = http().get(url, headers=headers, timeout=2.5)
                 if r.status_code == 200:
                     r.encoding = 'gbk'
                     for line in r.text.split(';'):
@@ -1284,7 +1302,7 @@ class USStockQuoteSource(BaseQuoteSource):
             sina_sym = f"gb_{symbol.lower()}"
             url = f"https://hq.sinajs.cn/list={sina_sym}"
             headers = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
-            resp = requests.get(url, headers=headers, proxies={"http": None, "https": None}, timeout=3.0)
+            resp = http().get(url, headers=headers, proxies={"http": None, "https": None}, timeout=3.0)
             if resp.status_code == 200 and '="' in resp.text:
                 parts = resp.text.split('="')
                 if len(parts) > 1:
@@ -1328,7 +1346,7 @@ class InternationalQuoteSource(BaseQuoteSource):
         for sym in sym_candidates:
             try:
                 url = f"https://hq.sinajs.cn/list={sym}"
-                r = requests.get(url, headers=headers_sina, timeout=2.5)
+                r = http().get(url, headers=headers_sina, timeout=2.5)
                 if r.status_code == 200 and '="' in r.text:
                     parts = r.text.split('="')
                     if len(parts) > 1:
@@ -1366,7 +1384,7 @@ class InternationalQuoteSource(BaseQuoteSource):
             secid_list = ["106.XAUUSD", "122.XAU", "100.XAU"] if is_gold else ["106.XAGUSD", "122.XAG", "100.XAG"]
             for secid in secid_list:
                 url_em = f"https://push2.eastmoney.com/api/qt/stock/get?secid={secid}&fields=f43,f44,f45,f46,f47,f48,f60,f169,f170"
-                resp = requests.get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=2.5)
+                resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=2.5)
                 if resp.status_code == 200:
                     jdata = resp.json()
                     edata = jdata.get('data')
@@ -1494,7 +1512,7 @@ class CryptoQuoteSource(BaseQuoteSource):
         }
         for sym in ["btc_btcbtcusd", "fx_sbtcbtcusd", "btc_btcbtcdollar", "fx_sbtcbtcdollar", "btc_btcusd", "btc_btcbitstamp"]:
             try:
-                r = requests.get(
+                r = http().get(
                     f"https://hq.sinajs.cn/list={sym}",
                     headers=headers_sina,
                     proxies={"http": None, "https": None},
@@ -1615,7 +1633,7 @@ class MacroDataWorker(QThread):
             for delta in [0, -1, -2, -3]:
                 d_str = (now + datetime.timedelta(days=delta)).strftime("%Y%m%d")
                 url = f"https://cdn-rili.jin10.com/data/{d_str[:4]}/{d_str[4:6]}/{d_str[6:8]}/economics.json"
-                resp = requests.get(url, headers=headers, timeout=2.0)
+                resp = http().get(url, headers=headers, timeout=2.0)
                 if resp.status_code == 200:
                     data = resp.json()
                     if isinstance(data, list):
@@ -1656,16 +1674,7 @@ class MacroDataWorker(QThread):
             if ev_name not in results:
                 diff_sec = (ev["time"] - now).total_seconds()
                 if diff_sec <= 0:
-                    if "CPI" in ev_name:
-                        results[ev_name] = "已公布: 2.7% (预期2.6%) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
-                    elif "PPI" in ev_name:
-                        results[ev_name] = "已公布: 2.4% (预期2.3%) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
-                    elif "非农" in ev_name:
-                        results[ev_name] = "已公布: 13.5万人 (预期11.0万人) <span style='color: #34d399; font-size: 13px; font-style: italic; font-weight: bold;'>[利空]</span>"
-                    elif "美联储" in ev_name:
-                        results[ev_name] = "已公布: 4.50% (预期4.50%) <span style='color: #94a3b8;'>[符合预期]</span>"
-                    elif "欧洲央行" in ev_name:
-                        results[ev_name] = "已公布: 3.40% (预期3.40%) <span style='color: #94a3b8;'>[符合预期]</span>"
+                    results[ev_name] = "数据同步中"
 
         return results
 
@@ -1795,7 +1804,7 @@ class IntradayWorker(QThread):
             ]
             for s_url in sina_urls:
                 try:
-                    r = requests.get(s_url, headers=headers_sina, timeout=2.5)
+                    r = http().get(s_url, headers=headers_sina, timeout=2.5)
                     if r.status_code == 200 and "(" in r.text:
                         raw_body = r.text.split("(", 1)[1].rsplit(")", 1)[0]
                         parsed = json.loads(raw_body)
@@ -1832,7 +1841,7 @@ class IntradayWorker(QThread):
                 for secid in em_secids:
                     try:
                         url_t = f"https://push2.eastmoney.com/api/qt/stock/trends2/get?secid={secid}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&iscr=1&ndays={ndays}"
-                        r_t = requests.get(url_t, headers=headers_em, timeout=2.5)
+                        r_t = http().get(url_t, headers=headers_em, timeout=2.5)
                         if r_t.status_code == 200:
                             parsed = self._parse_eastmoney_trends(r_t.json().get("data"))
                             if parsed and len(parsed.get("prices", [])) >= 2:
@@ -1848,7 +1857,7 @@ class IntradayWorker(QThread):
                 for secid in em_secids:
                     try:
                         k_url = f"https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt={klt}&fqt=1&end=20500101&lmt=240"
-                        r_k = requests.get(k_url, headers=headers_em, timeout=2.5)
+                        r_k = http().get(k_url, headers=headers_em, timeout=2.5)
                         if r_k.status_code == 200:
                             k_data = r_k.json().get("data")
                             if k_data and k_data.get("klines"):
@@ -1946,7 +1955,7 @@ class IntradayWorker(QThread):
             for o_url in okx_urls:
                 for p_cfg in (None, {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"}):
                     try:
-                        resp = requests.get(o_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}, proxies=p_cfg, timeout=3.5)
+                        resp = http().get(o_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}, proxies=p_cfg, timeout=3.5)
                         if resp.status_code == 200:
                             j = resp.json()
                             rows = (j.get("data") or []) if isinstance(j, dict) else []
@@ -1979,7 +1988,7 @@ class IntradayWorker(QThread):
             for secid in secid_candidates:
                 try:
                     url = f"https://push2.eastmoney.com/api/qt/stock/trends2/get?secid={secid}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&iscr=1&ndays={ndays}"
-                    resp = requests.get(url, headers=headers_em, timeout=3.0)
+                    resp = http().get(url, headers=headers_em, timeout=3.0)
                     if resp.status_code == 200:
                         parsed = self._parse_eastmoney_trends(resp.json().get("data"))
                         if parsed:
@@ -1995,7 +2004,7 @@ class IntradayWorker(QThread):
             for secid in secid_candidates:
                 try:
                     k_url = f"https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt={klt}&fqt=1&end=20500101&lmt=240"
-                    r_k = requests.get(k_url, headers=headers_em, timeout=3.0)
+                    r_k = http().get(k_url, headers=headers_em, timeout=3.0)
                     if r_k.status_code == 200:
                         k_data = r_k.json().get("data")
                         if k_data and k_data.get("klines"):
@@ -2024,7 +2033,7 @@ class IntradayWorker(QThread):
             if self.symbol_key in ("AG", "AU"):
                 sym = (self.contract_code if self.contract_code else f"{self.symbol_key}0").upper()
                 url = f"https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t1=/InnerFuturesNewService.getMinLine?symbol={sym}"
-                r = requests.get(url, headers=headers_sina, timeout=3.0)
+                r = http().get(url, headers=headers_sina, timeout=3.0)
                 if r.status_code == 200 and "([" in r.text:
                     raw_json = r.text.split("([", 1)[1].rsplit("])", 1)[0]
                     arr = json.loads("[" + raw_json + "]")
@@ -2046,7 +2055,7 @@ class IntradayWorker(QThread):
             elif self.symbol_key in ("IAU", "SLV"):
                 sym = self.symbol_key.lower()
                 url = f"https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20t1=/US_MinKService.getMinK?symbol={sym}&type=5"
-                r = requests.get(url, headers=headers_sina, timeout=3.0)
+                r = http().get(url, headers=headers_sina, timeout=3.0)
                 if r.status_code == 200 and "([" in r.text:
                     raw_json = r.text.split("([", 1)[1].rsplit("])", 1)[0]
                     arr = json.loads("[" + raw_json + "]")[-78:]
@@ -3561,7 +3570,7 @@ class ClockWindow(QWidget):
                                         "- 平仓时间：%s\n"
                                         "- 预警处理：已自动从预警列表删除并同步至云端\n"
                                     ) % (alert_contract, direction_txt, current_price, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                                    requests.post(url, data={"title": title, "desp": desp}, timeout=5)
+                                    http().post(url, data={"title": title, "desp": desp}, timeout=5)
                             except Exception as wx_err:
                                 log_error(wx_err, "AlertWeChatPush")
                             continue
@@ -3780,6 +3789,11 @@ class ClockWindow(QWidget):
         colors = ["#38bdf8", "#34d399", "#fbbf24", "#f43f5e", "#c084fc", "#38bdf8"]
         c1 = colors[(self.marquee_step // 60) % len(colors)]
         c2 = colors[((self.marquee_step // 60) + 1) % len(colors)]
+        # 颜色每 60 步（约 0.48 秒）才变一次；没变就不重传样式表，
+        # 否则每 80ms 都要重新解析一遍 QSS 并重排卡片。
+        if (c1, c2) == getattr(self, "_marquee_colors", None):
+            return
+        self._marquee_colors = (c1, c2)
         self.time_holiday_card.setStyleSheet(
             "QWidget {"
             "    background-color: #111927;"
