@@ -4,7 +4,6 @@ import os
 import json
 import sys
 import subprocess
-import akshare as ak
 
 # ================= 1. 配置区域 =================
 def get_server_key():
@@ -100,111 +99,106 @@ def send_wechat_notification(title, desp):
     except Exception as e:
         print(f"[{time.strftime('%H:%M:%S')}] [异常] 发送微信消息失败: {e}")
 
+def to_float(val):
+    try:
+        return float(str(val).replace(",", "").strip())
+    except Exception:
+        return 0.0
+
+
+def fetch_ag_price():
+    """直连新浪行情取沪银主力现价，替代原来的 akshare + pandas。
+    成功返回 (价格, 合约名)，失败返回 (0.0, "")。"""
+    headers = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
+    try:
+        r = requests.get("https://hq.sinajs.cn/list=nf_AG0", headers=headers, timeout=8)
+        if r.status_code == 200:
+            r.encoding = "gbk"
+            for line in r.text.split(";"):
+                if '="' not in line:
+                    continue
+                vals = line.split('="')[1].strip('"').split(",")
+                if len(vals) > 8:
+                    for idx in (8, 6, 4, 0):
+                        p = to_float(vals[idx])
+                        if p > 10:
+                            name = vals[0] or "AG0" if len(vals) > 0 else "AG0"
+                            return p, name
+    except Exception as e:
+        print(f"[{time.strftime('%H:%M:%S')}] 新浪行情请求失败: {e}")
+
+    # 新浪不可用时退回东方财富
+    try:
+        r = requests.get(
+            "https://push2.eastmoney.com/api/qt/stock/get?secid=113.AG0&fields=f43,f57,f58",
+            headers={"Referer": "https://quote.eastmoney.com", "User-Agent": "Mozilla/5.0"},
+            timeout=8,
+        )
+        data = (r.json() or {}).get("data") or {}
+        p = to_float(data.get("f43", 0))
+        if p > 0:
+            if p > 1000:
+                p = p / 100.0
+            if p > 10:
+                return p, str(data.get("f58") or data.get("f57") or "AG0")
+    except Exception:
+        pass
+    return 0.0, ""
+
+
 def check_market_data():
     try:
-        df = None
-        try:
-            df = ak.futures_zh_spot(symbol="AG0", market="SHFE")
-        except Exception:
-            pass
-
-        if df is None or df.empty:
-            try:
-                df = ak.futures_zh_realtime(market="SHFE")
-            except Exception:
-                pass
-
-        if df is None or df.empty:
+        current_price, contract_desc = fetch_ag_price()
+        if current_price <= 0:
             print(f"[{time.strftime('%H:%M:%S')}] 未能获取到行情数据...")
             return
 
-        current_price = 0.0
-        contract_desc = "沪银主力 (AG0)"
+        print(f"[{time.strftime('%H:%M:%S')}] 盯盘中 -> 合约: {contract_desc} | 当前最新价: {current_price}")
 
-        for _, row in df.iterrows():
-            try:
-                row_str = str(row.values).upper()
-                if 'AG' in row_str or '沪银' in row_str:
-                    for col in ['trade', 'price', '最新价', '现价']:
-                        if col in row and pd_notnull(row[col]):
-                            try:
-                                val = float(row[col])
-                                if val > 0:
-                                    current_price = val
-                                    break
-                            except:
-                                pass
-                    if current_price > 0:
-                        break
-            except Exception:
+        alerts = load_alerts()
+        updated = False
+
+        for alert in alerts:
+            if not alert.get("active", True):
                 continue
 
-        if current_price == 0:
-            try:
-                df_main = ak.futures_main_sina()
-                if df_main is not None and not df_main.empty:
-                    for _, row in df_main.iterrows():
-                        symbol = str(row.get('symbol', '')).upper()
-                        name = str(row.get('name', ''))
-                        if 'AG' in symbol or '银' in name:
-                            current_price = float(row.get('trade', row.get('price', 0)))
-                            contract_desc = f"{name} ({symbol})"
-                            break
-            except Exception:
-                pass
+            target_p = float(alert.get("target", alert.get("target_price", 0)))
+            cond = alert.get("type", alert.get("condition", ">="))
+            if cond == "up":
+                cond = ">="
+            elif cond == "down":
+                cond = "<="
 
-        if current_price > 0:
-            print(f"[{time.strftime('%H:%M:%S')}] 盯盘中 -> 合约: {contract_desc} | 当前最新价: {current_price}")
+            c_name = alert.get("contract", alert.get("name", "沪银主力"))
 
-            alerts = load_alerts()
-            updated = False
+            is_hit = False
+            direction_txt = ""
+            if cond == ">=" and current_price >= target_p:
+                is_hit = True
+                direction_txt = f"涨至 / 突破 (>= {target_p})"
+            elif cond == "<=" and current_price <= target_p:
+                is_hit = True
+                direction_txt = f"跌至 / 跌破 (<= {target_p})"
 
-            for alert in alerts:
-                if not alert.get("active", True):
-                    continue
-                
-                target_p = float(alert.get("target", alert.get("target_price", 0)))
-                cond = alert.get("type", alert.get("condition", ">="))
-                if cond == "up":
-                    cond = ">="
-                elif cond == "down":
-                    cond = "<="
+            if is_hit:
+                alert["active"] = False
+                updated = True
+                title = f"【价格预警达成】{c_name}"
+                desp = (
+                    f"### 设定的目标价格已触发！\n"
+                    f"- 监控标的：{c_name}\n"
+                    f"- 预警条件：{direction_txt}\n"
+                    f"- 当前最新价：**{current_price}**\n"
+                    f"- 触发时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+                    f"> 提示：此目标价预警已成功触发并通知到手机。"
+                )
+                send_wechat_notification(title, desp)
 
-                c_name = alert.get("contract", alert.get("name", "沪银主力"))
-                
-                is_hit = False
-                direction_txt = ""
-                if cond == ">=" and current_price >= target_p:
-                    is_hit = True
-                    direction_txt = f"涨至 / 突破 (>= {target_p})"
-                elif cond == "<=" and current_price <= target_p:
-                    is_hit = True
-                    direction_txt = f"跌至 / 跌破 (<= {target_p})"
-
-                if is_hit:
-                    alert["active"] = False
-                    updated = True
-                    title = f"【价格预警达成】{c_name}"
-                    desp = (
-                        f"### 设定的目标价格已触发！\n"
-                        f"- 监控标的：{c_name}\n"
-                        f"- 预警条件：{direction_txt}\n"
-                        f"- 当前最新价：**{current_price}**\n"
-                        f"- 触发时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-                        f"> 提示：此目标价预警已成功触发并通知到手机。"
-                    )
-                    send_wechat_notification(title, desp)
-            
-            if updated:
-                save_alerts(alerts)
-        else:
-            print(f"[{time.strftime('%H:%M:%S')}] 暂时未获取到有效的白银价格...")
+        if updated:
+            save_alerts(alerts)
 
     except Exception as e:
         print(f"[{time.strftime('%H:%M:%S')}] [错误] 抓取异常: {e}")
-
-def pd_notnull(val):
-    return val is not None and str(val) != 'nan'
 
 if __name__ == "__main__":
     is_once_mode = "--once" in sys.argv or os.environ.get("GITHUB_ACTIONS") == "true"
