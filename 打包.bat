@@ -1,13 +1,10 @@
 @echo off
 chcp 65001 >null
-echo [1/4] 正在清理旧的打包残留缓存...
+echo [1/4] 正在清理旧构建缓存...
 rd /s /q build >null
-rd /s /q dist >null
-del /f /q *.spec >null
 
-echo [2/4] 正在执行 PyInstaller 高净空打包...
-:: 如果你的主入口是 create.py 保持不变；如果是其他主程序请将 create.py 替换为你的文件名
-pyinstaller --clean --noconsole --onefile --icon=icon.ico --add-data "wx_bot_monitor.py;." create.py
+echo [2/4] 正在用 create.spec 打包（onedir 目录模式，启动快约 1 秒）...
+pyinstaller --clean --noconfirm create.spec
 
 if %errorlevel% neq 0 (
     echo ========================================================
@@ -17,5 +14,9 @@ if %errorlevel% neq 0 (
     exit /b %errorlevel%
 )
 
-echo [4/4] 打包成功！新版程序已生成在 dist 目录。
+echo [3/4] 正在复制配置文件到产物目录...
+copy /y config.json dist\create\config.json >null
+copy /y price_alerts.json dist\create\price_alerts.json >null
+
+echo [4/4] 打包成功！运行 dist\create\create.exe，整个 create 文件夹就是发布包。
 pause
