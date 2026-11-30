@@ -79,6 +79,115 @@ def http():
         _http_local.session = sess
     return sess
 
+# ================= 新浪行情合并请求 =================
+# 7 个行情线程每 3 秒各自请求一次 hq.sinajs.cn，其实标的可以一次 list= 批量取回。
+# 这里做请求合并：同一轮里各线程登记自己需要的标的，由第一个线程统一发一次请求，
+# 再把各自那段结果回填。任何环节失败，各线程照旧走自己的备用源，行为不变。
+_sina_lock = __import__("threading").Lock()
+_sina_pending = {}
+_sina_draining = [False]
+_SINA_GATHER_SEC = 0.35
+_SINA_URL = "https://hq.sinajs.cn/list="
+_SINA_HEADERS = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
+# 与程序里美国/加密行情原本的做法一致：直连，不走系统代理
+_SINA_PROXIES = {"http": None, "https": None}
+
+
+def _sina_flush(entries):
+    """一次 HTTP 取回 entries 里全部标的，逐个回填原始 CSV 字符串。"""
+    timeout = 2.5
+    for item in entries.values():
+        timeout = max(timeout, item.get("timeout") or 0)
+    try:
+        resp = http().get(_SINA_URL + ",".join(entries.keys()),
+                          headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=timeout)
+        text = ""
+        if getattr(resp, "status_code", 0) == 200:
+            resp.encoding = "gbk"
+            text = resp.text or ""
+        for chunk in text.split(";"):
+            if "var hq_str_" not in chunk:
+                continue
+            try:
+                sym = chunk.split("var hq_str_", 1)[1].split("=", 1)[0].strip()
+                val = chunk.split('="', 1)[1].rstrip('"\r\n ')
+            except Exception:
+                continue
+            item = entries.get(sym)
+            if item:
+                item["val"] = val
+    except Exception:
+        pass
+    finally:
+        for item in entries.values():
+            if item["val"] is None:
+                item["val"] = ""
+            item["ev"].set()
+
+
+def sina_raw(symbols, timeout=2.5):
+    """登记标的并返回 {symbol: 原始 CSV 字符串}；同一轮内所有线程只发一次 HTTP。"""
+    import time as _t
+    syms = [s for s in symbols if s]
+    if not syms:
+        return {}
+    items = []
+    leader = False
+    with _sina_lock:
+        for sym in syms:
+            item = _sina_pending.get(sym)
+            if item is None:
+                item = {"ev": __import__("threading").Event(), "val": None, "timeout": timeout}
+                _sina_pending[sym] = item
+            item["timeout"] = max(item.get("timeout") or 0, timeout)
+            items.append((sym, item))
+        if not _sina_draining[0]:
+            _sina_draining[0] = True
+            leader = True
+    if leader:
+        try:
+            # 等同一轮的线程把各自标的一起登记上来：有新登记就继续等，
+            # 连续 0.1 秒没有新标的或总等待到 0.5 秒就发车
+            deadline = _t.time() + 0.5
+            last_n = 0
+            idle_since = None
+            while True:
+                with _sina_lock:
+                    n = len(_sina_pending)
+                if n != last_n:
+                    last_n = n
+                    idle_since = _t.time()
+                elif idle_since is not None and (_t.time() - idle_since) >= 0.10:
+                    break
+                if _t.time() >= deadline:
+                    break
+                _t.sleep(0.02)
+            while True:
+                with _sina_lock:
+                    if not _sina_pending:
+                        _sina_draining[0] = False
+                        break
+                    entries = dict(_sina_pending)
+                    _sina_pending.clear()
+                _sina_flush(entries)
+        except Exception:
+            with _sina_lock:
+                _sina_draining[0] = False
+    for sym, item in items:
+        item["ev"].wait(timeout + 1.5)
+    return {sym: (item["val"] or "") for sym, item in items}
+
+
+def sina_text(symbols, timeout=2.5):
+    """返回形如 var hq_str_xxx="..."; 的多行文本，供原有解析逻辑直接使用。"""
+    raw = sina_raw(symbols, timeout)
+    lines = []
+    for sym in symbols:
+        val = raw.get(sym)
+        if val:
+            lines.append('var hq_str_%s="%s";' % (sym, val))
+    return "\n".join(lines)
+
 
 def cleanup_cache():
     try:
@@ -1150,49 +1259,45 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
         latest, change, chg_pct_val, volume, open_interest, contract_name = 0.0, 0.0, 0.0, '467827', '254876', (PREFIX_UP + '0')
         high_val, low_val = 0.0, 0.0
         
-        if is_gold:
-            try:
-                ts = int(time.time() * 1000)
-                url = "https://hq.sinajs.cn/list=nf_%s0,nf_%s0&_=%d" % (PREFIX_UP, prefix, ts)
-                headers = {'Referer': 'https://finance.sina.com.cn', 'User-Agent': 'Mozilla/5.0'}
-                r = http().get(url, headers=headers, timeout=2.5)
-                if r.status_code == 200:
-                    r.encoding = 'gbk'
-                    for line in r.text.split(';'):
-                        if '="' in line:
-                            vals = line.split('="')[1].strip('"').split(',')
-                            if len(vals) > 12:
-                                p = safe_float(vals[8], 0.0)
-                                if p <= 0:
-                                    p = safe_float(vals[6], 0.0)
-                                if p <= 0:
-                                    p = safe_float(vals[4], 0.0)
-                                if p > 10:
-                                    latest = p
-                                    h_cand = safe_float(vals[3], 0.0)
-                                    l_cand = safe_float(vals[4], 0.0)
-                                    if h_cand > 10 and l_cand > 10:
-                                        high_val, low_val = h_cand, l_cand
-                                    prev_settle = 0.0
-                                    if len(vals) > 10:
-                                        s_val = safe_float(vals[10], 0.0)
-                                        if 10 < s_val < 999999 and abs(s_val - latest) < latest * 0.2:
-                                            prev_settle = s_val
-                                    if prev_settle <= 0:
-                                        for idx in [9, 5, 13, 14, 4, 2, 1]:
-                                            if len(vals) > idx:
-                                                s_val = safe_float(vals[idx], 0.0)
-                                                if 10 < s_val < 999999 and abs(s_val - latest) < latest * 0.2:
-                                                    prev_settle = s_val
-                                                    break
-                                    if prev_settle <= 0:
-                                        prev_settle = latest
-                                    change = latest - prev_settle
-                                    chg_pct_val = (change / prev_settle * 100.0) if prev_settle > 0 else 0.0
-                                    contract_name = str(vals[12]) if len(vals) > 12 and vals[12] else (PREFIX_UP + '0')
-                                    break
-            except Exception:
-                pass
+        # 沪金、沪银都先走新浪（同一轮多个线程会合并成一次 HTTP），取不到再退回东财
+        try:
+            text = sina_text(["nf_%s0" % PREFIX_UP], 2.5)
+            if text:
+                for line in text.split(';'):
+                    if '="' in line:
+                        vals = line.split('="')[1].strip('"').split(',')
+                        if len(vals) > 12:
+                            p = safe_float(vals[8], 0.0)
+                            if p <= 0:
+                                p = safe_float(vals[6], 0.0)
+                            if p <= 0:
+                                p = safe_float(vals[4], 0.0)
+                            if p > 10:
+                                latest = p
+                                h_cand = safe_float(vals[3], 0.0)
+                                l_cand = safe_float(vals[4], 0.0)
+                                if h_cand > 10 and l_cand > 10:
+                                    high_val, low_val = h_cand, l_cand
+                                prev_settle = 0.0
+                                if len(vals) > 10:
+                                    s_val = safe_float(vals[10], 0.0)
+                                    if 10 < s_val < 999999 and abs(s_val - latest) < latest * 0.2:
+                                        prev_settle = s_val
+                                if prev_settle <= 0:
+                                    for idx in [9, 5, 13, 14, 4, 2, 1]:
+                                        if len(vals) > idx:
+                                            s_val = safe_float(vals[idx], 0.0)
+                                            if 10 < s_val < 999999 and abs(s_val - latest) < latest * 0.2:
+                                                prev_settle = s_val
+                                                break
+                                if prev_settle <= 0:
+                                    prev_settle = latest
+                                change = latest - prev_settle
+                                chg_pct_val = (change / prev_settle * 100.0) if prev_settle > 0 else 0.0
+                                contract_name = str(vals[12]) if len(vals) > 12 and vals[12] else (PREFIX_UP + '0')
+                                break
+        except Exception:
+            pass
 
         if latest <= 0:
             try:
@@ -1233,13 +1338,9 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
 
         if latest <= 0 and not is_gold:
             try:
-                ts = int(time.time() * 1000)
-                url = 'https://hq.sinajs.cn/list=nf_%s0,nf_%s0&_=%d' % (PREFIX_UP, prefix, ts)
-                headers = {'Referer': 'https://finance.sina.com.cn', 'User-Agent': 'Mozilla/5.0'}
-                r = http().get(url, headers=headers, timeout=2.5)
-                if r.status_code == 200:
-                    r.encoding = 'gbk'
-                    for line in r.text.split(';'):
+                text = sina_text(["nf_%s0" % PREFIX_UP], 2.5)
+                if text:
+                    for line in text.split(';'):
                         if '="' in line:
                             vals = line.split('="')[1].strip('"').split(',')
                             if len(vals) > 12:
@@ -1300,11 +1401,9 @@ class USStockQuoteSource(BaseQuoteSource):
         symbol = "IAU" if is_iau else "SLV"
         try:
             sina_sym = f"gb_{symbol.lower()}"
-            url = f"https://hq.sinajs.cn/list={sina_sym}"
-            headers = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
-            resp = http().get(url, headers=headers, proxies={"http": None, "https": None}, timeout=3.0)
-            if resp.status_code == 200 and '="' in resp.text:
-                parts = resp.text.split('="')
+            text = sina_text([sina_sym], 3.0)
+            if text and '="' in text:
+                parts = text.split('="')
                 if len(parts) > 1:
                     vals = [v.strip() for v in parts[1].strip('";\n').split(',')]
                     if len(vals) > 26 and safe_float(vals[1], 0) > 0:
@@ -1343,12 +1442,12 @@ class InternationalQuoteSource(BaseQuoteSource):
         fmt = "%.2f" if is_gold else "%.3f"
         headers_sina = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
         sym_candidates = ["XAU", "hf_XAU", "GC00Y"] if is_gold else ["XAG", "hf_XAG", "SI00Y"]
+        raws = sina_raw(sym_candidates, 2.5)
         for sym in sym_candidates:
             try:
-                url = f"https://hq.sinajs.cn/list={sym}"
-                r = http().get(url, headers=headers_sina, timeout=2.5)
-                if r.status_code == 200 and '="' in r.text:
-                    parts = r.text.split('="')
+                text = ('var hq_str_%s="%s";' % (sym, raws[sym])) if raws.get(sym) else ""
+                if text and '="' in text:
+                    parts = text.split('="')
                     if len(parts) > 1:
                         vals = [v.strip() for v in parts[1].strip('";\n').split(',')]
                         p_idx = 0 if (sym.startswith("hf_") or len(vals) > 9) else 8
@@ -1510,16 +1609,13 @@ class CryptoQuoteSource(BaseQuoteSource):
             "Referer": "https://gu.sina.cn/quotes/fx/btcbtcusd",
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         }
-        for sym in ["btc_btcbtcusd", "fx_sbtcbtcusd", "btc_btcbtcdollar", "fx_sbtcbtcdollar", "btc_btcusd", "btc_btcbitstamp"]:
+        candidates = ["btc_btcbtcusd", "fx_sbtcbtcusd", "btc_btcbtcdollar", "fx_sbtcbtcdollar", "btc_btcusd", "btc_btcbitstamp"]
+        raws = sina_raw(candidates, 1.0)
+        for sym in candidates:
             try:
-                r = http().get(
-                    f"https://hq.sinajs.cn/list={sym}",
-                    headers=headers_sina,
-                    proxies={"http": None, "https": None},
-                    timeout=1.0
-                )
-                if r.status_code == 200:
-                    parsed = self._parse_sina_hq_line(r.text)
+                text = ('var hq_str_%s="%s";' % (sym, raws[sym])) if raws.get(sym) else ""
+                if text:
+                    parsed = self._parse_sina_hq_line(text)
                     if parsed:
                         return parsed
             except Exception:
