@@ -2,10 +2,26 @@ create.exe
 build/
 dist/
 *.spec
+!create.spec
 .market_clock_cache/
 .fast/
 __pycache__/
 *.pyc
 error.log
-null
 update_readme.txt
+gcp-key.json
+config.json
+config.runtime.json
+macro_cache.json
+macro_cal.json
+mig_*.json
+*.bak
+*.bak_except
+remind.wav
+
+# 备份与历史杂物目录
+_bak/
+backup_prebuild/
+close-price/
+diag/
+dist_backup/

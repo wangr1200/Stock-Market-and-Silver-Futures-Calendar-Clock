@@ -1,5 +1,0 @@
-create.exe
-build/
-dist/
-*.spec
-.market_clock_cache/

@@ -13,7 +13,6 @@ if %errorlevel% neq 0 (
 )
 
 copy /y config.json dist\create\config.json >null
-copy /y price_alerts.json dist\create\price_alerts.json >null
 
 echo.
 echo 打包完成！运行 dist\create\create.exe（整个 dist\create 文件夹即发布包）。

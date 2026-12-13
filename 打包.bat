@@ -1,9 +1,12 @@
 @echo off
-chcp 65001 >null
-echo [1/4] 正在清理旧构建缓存...
-rd /s /q build >null
+chcp 65001 >nul
+echo [1/5] 备份运行期配置（基准/快照/凭证）...
+if exist dist\create\config.json copy /y dist\create\config.json config.runtime.json >nul
 
-echo [2/4] 正在用 create.spec 打包（onedir 目录模式，启动快约 1 秒）...
+echo [2/5] 清理旧构建缓存...
+rd /s /q build >nul
+
+echo [3/5] 用 create.spec 打包（onedir 目录模式）...
 pyinstaller --clean --noconfirm create.spec
 
 if %errorlevel% neq 0 (
@@ -14,9 +17,14 @@ if %errorlevel% neq 0 (
     exit /b %errorlevel%
 )
 
-echo [3/4] 正在复制配置文件到产物目录...
-copy /y config.json dist\create\config.json >null
-copy /y price_alerts.json dist\create\price_alerts.json >null
+echo [4/5] 还原配置与密钥到产物目录...
+if exist config.runtime.json (
+    copy /y config.runtime.json dist\create\config.json >nul
+) else (
+    copy /y config.json dist\create\config.json >nul
+)
+copy /y gcp-key.json dist\create\gcp-key.json >nul
+copy /y remind.wav dist\create\remind.wav >nul
 
-echo [4/4] 打包成功！运行 dist\create\create.exe，整个 create 文件夹就是发布包。
+echo [5/5] 打包成功！运行 dist\create\create.exe，整个 create 文件夹就是发布包。
 pause
