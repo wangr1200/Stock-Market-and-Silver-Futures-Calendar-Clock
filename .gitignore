@@ -18,6 +18,9 @@ mig_*.json
 *.bak
 *.bak_except
 remind.wav
+backup_secret.json
+*.enc
+backup.log
 
 # 备份与历史杂物目录
 _bak/
