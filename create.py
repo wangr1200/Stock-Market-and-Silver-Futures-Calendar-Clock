@@ -161,7 +161,11 @@ def log_error(err, context_msg=""):
     except Exception:
         pass
 
-LOCAL_TZ = ZoneInfo("Asia/Shanghai")
+try:
+    LOCAL_TZ = ZoneInfo("Asia/Shanghai")
+except Exception:
+    # 精简环境缺时区库时回退固定 UTC+8，避免模块导入即崩
+    LOCAL_TZ = datetime.timezone(datetime.timedelta(hours=8))
 
 def now_cn():
     """当前上海时区 aware 时间；统一入口，避免裸 datetime.now() 在跨时区环境下偏差。"""
@@ -5352,6 +5356,11 @@ class ClockWindow(QWidget):
             self._memo_ui_timer.stop()
         except Exception:
             pass
+        for _tname in ("timer", "marquee_timer"):
+            try:
+                getattr(self, _tname).stop()
+            except Exception:
+                pass
         try:
             self._pos_stop_evt.set()
         except Exception:
