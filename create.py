@@ -467,17 +467,21 @@ def _gcp_settings():
     return cfg, key_path, proxy, sid
 
 def _gcp_session():
-    """当前线程专属的已鉴权 Session；凭据过期由 AuthorizedSession 自动刷新。"""
+    """当前线程专属的已鉴权 Session；凭据过期由 AuthorizedSession 自动刷新。
+    绑定 (key_path, proxy) 签名：配置在运行期变更后，不一致即重建会话，避免沿用旧凭据/代理。"""
+    _, key_path, proxy, _ = _gcp_settings()
+    sig = (key_path, proxy)
     sess = getattr(_gcp_local, "session", None)
-    if sess is None:
-        _, key_path, proxy, _ = _gcp_settings()
-        if not os.path.exists(key_path):
-            raise RuntimeError("google key 文件缺失: " + key_path)
-        creds = Credentials.from_service_account_file(key_path, scopes=_GCP_SCOPES)
-        sess = AuthorizedSession(creds)
-        if proxy:
-            sess.proxies = {"http": proxy, "https": proxy}
-        _gcp_local.session = sess
+    if sess is not None and getattr(_gcp_local, "sig", None) == sig:
+        return sess
+    if not os.path.exists(key_path):
+        raise RuntimeError("google key 文件缺失: " + key_path)
+    creds = Credentials.from_service_account_file(key_path, scopes=_GCP_SCOPES)
+    sess = AuthorizedSession(creds)
+    if proxy:
+        sess.proxies = {"http": proxy, "https": proxy}
+    _gcp_local.session = sess
+    _gcp_local.sig = sig
     return sess
 
 def _gcp_read(sheet_name, a1_range):
@@ -2293,7 +2297,9 @@ class CryptoQuoteSource(BaseQuoteSource):
 
     def get_quote(self, target_type: str) -> dict:
         headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
-        proxies_list = (None, {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"})
+        _proxy_url = _system_proxy()
+        _proxy_dict = {"http": _proxy_url, "https": _proxy_url} if _proxy_url else None
+        proxies_list = (None, _proxy_dict) if _proxy_dict else (None,)
         p_now = p_pre = high_val = low_val = 0.0
 
         # 主源 Coinbase 美元现货（只返回现价）
@@ -2841,6 +2847,9 @@ class IntradayWorker(QThread):
             window_5h_sec = 5 * 3600
             now_ts = time.time()
             cutoff_ts = now_ts - window_5h_sec
+            _proxy_url = _system_proxy()
+            _proxy_dict = {"http": _proxy_url, "https": _proxy_url} if _proxy_url else None
+            _proxy_chain = (None, _proxy_dict) if _proxy_dict else (None,)
 
             live_p0, _, live_pre0 = self._get_live_panel_snapshot()
             if live_p0 > 100:
@@ -2894,7 +2903,7 @@ class IntradayWorker(QThread):
                 "https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1m&limit=300",
             ]
             for o_url in okx_urls:
-                for p_cfg in (None, {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"}):
+                for p_cfg in _proxy_chain:
                     try:
                         resp = http().get(o_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}, proxies=p_cfg, timeout=T_CRYPTO)
                         if resp.status_code == 200:
