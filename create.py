@@ -5473,7 +5473,7 @@ class ClockWindow(QWidget):
         a_dark.triggered.connect(lambda: self._switch_theme(7))
         menu.addAction(a_light)
         menu.addAction(a_dark)
-        menu.exec(self.skin_btn.mapToGlobal(QPoint(0, self.skin_btn.height())))
+        menu.exec_(self.skin_btn.mapToGlobal(QPoint(0, self.skin_btn.height())))
 
     def apply_theme(self, bg_color, time_color, card_bg, accent):
         self.current_bg_color = bg_color
