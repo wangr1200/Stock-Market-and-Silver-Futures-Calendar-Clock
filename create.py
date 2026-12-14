@@ -4927,11 +4927,12 @@ class ClockWindow(QWidget):
                     '<div style="text-align:center;font-size:10px;color:%s;line-height:1.3;">手续费 %.2f　折合 %.1f 点</div>'
                 ) % (color_title, name, sess_html, g["n"], net_color, net_str, _t, g["fee"], g["points"])
 
-            # 全局最新一笔成交（台账倒序，取日期+时刻最大者）：时刻 / 买卖开平 / 成交价
+            # 全局最新一笔成交：台账倒序存储（最新在首行），直接取首行；
+            # 不能按时刻文字字典序比较，凌晨 02:xx 会被晚间 21/22 点压过。
             latest_html = ""
             if deals:
                 try:
-                    latest = max(deals, key=lambda x: (str(x[1]).strip(), str(x[3]).strip()))
+                    latest = deals[0]
                     _moment = str(latest[3]).strip()
                     _dir = str(latest[4]).strip()
                     _oc = str(latest[5]).strip() if len(latest) > 5 else ""
