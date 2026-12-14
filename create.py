@@ -74,6 +74,7 @@ if not _rili_logger.handlers:
 T_GCP = 10        # Google Sheets API
 T_SINA = 2.5      # 新浪行情
 T_EM = 3.0        # 东财快讯 / 外盘行情
+T_EM_FALLBACK = 1.8  # 内盘东财多 secid 兜底逐个尝试，单站超时收窄，避免 4 次叠加拖长一轮
 T_CRYPTO = 3.5    # Coinbase / Kraken 加密行情
 T_CAL = 8.0       # 宏观日历（Narwhal REST 主源 / GoBull .ics 兜底，境外站冷启动建连偏慢）
 NARWHAL_API_URL = "https://api.narwhalapi.com/v1/economics/calendar"
@@ -225,6 +226,7 @@ _CAL_KEY_MAP = {
 }
 _CAL_ISO = "%Y-%m-%d %H:%M:%S"
 _macro_cal = None  # {事件名: {"time": naive北京dt, "next_time": naive北京dt|None}}
+_macro_cal_lock = threading.Lock()  # 后台刷新线程与主线程读日历字典串行化
 
 
 def _parse_cal_iso(s):
@@ -238,20 +240,21 @@ def _parse_cal_iso(s):
 
 def _load_macro_cal():
     global _macro_cal
-    if _macro_cal is not None:
+    with _macro_cal_lock:
+        if _macro_cal is not None:
+            return _macro_cal
+        _macro_cal = {}
+        try:
+            if os.path.exists(MACRO_CAL_FILE):
+                with open(MACRO_CAL_FILE, encoding="utf-8") as f:
+                    d = json.load(f)
+                for name, ce in (d.get("events") or {}).items():
+                    t = _parse_cal_iso(ce.get("time"))
+                    if t:
+                        _macro_cal[name] = {"time": t, "next_time": _parse_cal_iso(ce.get("next_time"))}
+        except Exception as e:
+            log_error(e, "_load_macro_cal")
         return _macro_cal
-    _macro_cal = {}
-    try:
-        if os.path.exists(MACRO_CAL_FILE):
-            with open(MACRO_CAL_FILE, encoding="utf-8") as f:
-                d = json.load(f)
-            for name, ce in (d.get("events") or {}).items():
-                t = _parse_cal_iso(ce.get("time"))
-                if t:
-                    _macro_cal[name] = {"time": t, "next_time": _parse_cal_iso(ce.get("next_time"))}
-    except Exception as e:
-        log_error(e, "_load_macro_cal")
-    return _macro_cal
 
 
 def _save_macro_cal(cal):
@@ -416,7 +419,8 @@ def refresh_macro_calendar():
             cal = None
     if not cal:
         return False
-    _macro_cal = cal
+    with _macro_cal_lock:
+        _macro_cal = cal
     _save_macro_cal(cal)
     return True
 
@@ -2008,7 +2012,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
             try:
                 for secid in ['113.%s0' % PREFIX_UP, '113.%s0' % prefix, '113.%s9999' % PREFIX_UP, '113.%s9999' % prefix]:
                     url_em = 'https://push2.eastmoney.com/api/qt/stock/get?secid=%s&fields=f43,f44,f45,f46,f47,f48,f60,f169,f170' % secid
-                    resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=T_EM)
+                    resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=T_EM_FALLBACK)
                     if resp.status_code == 200:
                         jdata = resp.json()
                         edata = jdata.get('data')
@@ -5875,6 +5879,9 @@ class ClockWindow(QWidget):
             dlg.exec_()
         except Exception as e:
             log_error(e, "open_ledger")
+        finally:
+            # 模态关闭后释放引用，避免指向已销毁的 QDialog
+            self.ledger_dlg = None
 
     def _is_market_holiday(self, date, mtype):
         info = HOLIDAY_SCHEDULE.get(date.strftime("%Y-%m-%d"))
