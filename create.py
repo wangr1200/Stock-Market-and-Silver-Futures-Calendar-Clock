@@ -110,9 +110,18 @@ def _save_cfg(data):
     except Exception as e:
         log_error(e, "_save_cfg backup")
     tmp_path = cfg_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, cfg_path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, cfg_path)
+    except Exception:
+        # 写半截失败时清理残留临时文件，避免下次写入前留下损坏 .tmp
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
+        raise
 
 def _repo_dir():
     search_dirs = [CONFIG_DIR, os.path.dirname(CONFIG_DIR), os.getcwd()]
@@ -4394,7 +4403,8 @@ class ClockWindow(QWidget):
                     self._save_refs(cfg, refs)
             except Exception as e:
                 log_error(e, "RefBackfill")
-        threading.Thread(target=worker, daemon=True).start()
+        # 纳入 aux 登记：同 key 去重、退出时 join、结束自动移除，避免网慢时挂多个回填线程
+        self._spawn_aux("refs:cloud", worker, ())
 
     def _maybe_sync_refs_cloud(self, now):
         """运行中每隔 10 分钟从云端收盘基准表回填本地缺失/过期基准（开机已拉过一次）。"""
