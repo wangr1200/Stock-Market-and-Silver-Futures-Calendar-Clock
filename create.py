@@ -227,6 +227,8 @@ _CAL_KEY_MAP = {
 _CAL_ISO = "%Y-%m-%d %H:%M:%S"
 _macro_cal = None  # {事件名: {"time": naive北京dt, "next_time": naive北京dt|None}}
 _macro_cal_lock = threading.Lock()  # 后台刷新线程与主线程读日历字典串行化
+_macro_events_cache = {"ts": 0.0, "events": None}  # 本地推算事件列表短缓存，秒级倒计时只重算差值
+_MACRO_EVENTS_TTL = 60.0
 
 
 def _parse_cal_iso(s):
@@ -1041,7 +1043,11 @@ def _is_eu_dst(dt):
     return dst_start <= dt < dst_end
 
 def get_dynamic_macro_events():
+    global _macro_events_cache
     now = now_cn().replace(tzinfo=None)  # 事件时间按本地墙上时间构造为 naive，比较保持同型
+    if _macro_events_cache["events"] is not None and \
+            (now - _macro_events_cache["ts"]).total_seconds() < _MACRO_EVENTS_TTL:
+        return _macro_events_cache["events"]
     y, m = now.year, now.month
     grace = datetime.timedelta(hours=24)
 
@@ -1135,6 +1141,7 @@ def get_dynamic_macro_events():
         {"name": "美国PPI数据公布", "time": ppi_t, "next_time": ppi_next},
         {"name": "欧洲央行利率决议", "time": ecb_t, "next_time": ecb_next}
     ]
+    _macro_events_cache = {"ts": now, "events": events}
     return events
 
 _MACRO_SHORT = {
@@ -1848,7 +1855,6 @@ class SettingsDialog(QDialog):
 
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(list(COLOR_THEMES.keys()) + ["自定义数字颜色..."])
-        settings_file = os.path.join(CONFIG_DIR, "config.json")
         data = _load_cfg()
         saved_theme_idx = data.get("theme_index", 0)
         self.theme_combo.setCurrentIndex(saved_theme_idx)
@@ -4746,7 +4752,6 @@ class ClockWindow(QWidget):
         return s
 
     def _memo_html(self, t, ts=""):
-        import re
         s = t.strip()
         head = ""
         if s[:1] in ("买", "卖"):
@@ -4931,12 +4936,19 @@ class ClockWindow(QWidget):
                     '<div style="text-align:center;font-size:10px;color:%s;line-height:1.3;">手续费 %.2f　折合 %.1f 点</div>'
                 ) % (color_title, name, sess_html, g["n"], net_color, net_str, _t, g["fee"], g["points"])
 
-            # 全局最新一笔成交：台账倒序存储（最新在首行），直接取首行；
+            # 全局最新一笔成交：按 (日期, 时, 分, 秒) 取最大，兼容正序/倒序两种存储；
             # 不能按时刻文字字典序比较，凌晨 02:xx 会被晚间 21/22 点压过。
+            def _latest_key(d):
+                try:
+                    date = str(d[1]).strip()
+                    hh, mm, ss = str(d[3]).strip().split(":")
+                    return (date, int(hh), int(mm), int(ss))
+                except Exception:
+                    return ("", -1, -1, -1)
             latest_html = ""
             if deals:
                 try:
-                    latest = deals[0]
+                    latest = max(deals, key=_latest_key)
                     _moment = str(latest[3]).strip()
                     _dir = str(latest[4]).strip()
                     _oc = str(latest[5]).strip() if len(latest) > 5 else ""
@@ -6327,7 +6339,8 @@ def _install_qt_geometry_warning_filter():
                 prev_handler(mode, context, message)
             else:
                 try:
-                    sys.__stderr__.write(message + "\n")
+                    if sys.__stderr__ is not None:
+                        sys.__stderr__.write(message + "\n")
                 except Exception:
                     pass
 
