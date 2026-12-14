@@ -227,7 +227,7 @@ _CAL_KEY_MAP = {
 _CAL_ISO = "%Y-%m-%d %H:%M:%S"
 _macro_cal = None  # {事件名: {"time": naive北京dt, "next_time": naive北京dt|None}}
 _macro_cal_lock = threading.Lock()  # 后台刷新线程与主线程读日历字典串行化
-_macro_events_cache = {"ts": 0.0, "events": None}  # 本地推算事件列表短缓存，秒级倒计时只重算差值
+_macro_events_cache = {"ts": 0.0, "events": None}  # ts 用 monotonic 秒戳，本地推算事件列表短缓存，秒级倒计时只重算差值
 _MACRO_EVENTS_TTL = 60.0
 
 
@@ -1046,7 +1046,7 @@ def get_dynamic_macro_events():
     global _macro_events_cache
     now = now_cn().replace(tzinfo=None)  # 事件时间按本地墙上时间构造为 naive，比较保持同型
     if _macro_events_cache["events"] is not None and \
-            (now - _macro_events_cache["ts"]).total_seconds() < _MACRO_EVENTS_TTL:
+            time.monotonic() - _macro_events_cache["ts"] < _MACRO_EVENTS_TTL:
         return _macro_events_cache["events"]
     y, m = now.year, now.month
     grace = datetime.timedelta(hours=24)
@@ -1141,7 +1141,7 @@ def get_dynamic_macro_events():
         {"name": "美国PPI数据公布", "time": ppi_t, "next_time": ppi_next},
         {"name": "欧洲央行利率决议", "time": ecb_t, "next_time": ecb_next}
     ]
-    _macro_events_cache = {"ts": now, "events": events}
+    _macro_events_cache = {"ts": time.monotonic(), "events": events}
     return events
 
 _MACRO_SHORT = {
