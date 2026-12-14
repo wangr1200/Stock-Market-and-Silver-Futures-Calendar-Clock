@@ -2644,6 +2644,7 @@ class MacroDataWorker(QThread):
 
 
 _BTC_REAL_5H_HISTORY = []  # list of (epoch_ts, hhmm_str, price_val) from real market data only
+_btc_hist_lock = threading.Lock()  # 多 worker 线程写、主线程读该列表，串行化
 
 def _record_btc_real_point(ts_sec, price_val):
     try:
@@ -2651,20 +2652,21 @@ def _record_btc_real_point(ts_sec, price_val):
         t = float(ts_sec)
         if p <= 100 or t <= 0:
             return
-        cutoff = time.time() - 5 * 3600
-        _BTC_REAL_5H_HISTORY[:] = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff]
-        lbl = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
-        if not _BTC_REAL_5H_HISTORY:
-            _BTC_REAL_5H_HISTORY.append((t, lbl, p))
-        elif _BTC_REAL_5H_HISTORY[-1][2] != p:
-            if abs(t - _BTC_REAL_5H_HISTORY[-1][0]) < 0.5:
-                _BTC_REAL_5H_HISTORY[-1] = (t, lbl, p)
-            else:
+        with _btc_hist_lock:
+            cutoff = time.time() - 5 * 3600
+            _BTC_REAL_5H_HISTORY[:] = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff]
+            lbl = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
+            if not _BTC_REAL_5H_HISTORY:
                 _BTC_REAL_5H_HISTORY.append((t, lbl, p))
-        elif (t - _BTC_REAL_5H_HISTORY[-1][0]) >= 15.0:
-            _BTC_REAL_5H_HISTORY.append((t, lbl, p))
-        if len(_BTC_REAL_5H_HISTORY) > 360:
-            del _BTC_REAL_5H_HISTORY[:-360]
+            elif _BTC_REAL_5H_HISTORY[-1][2] != p:
+                if abs(t - _BTC_REAL_5H_HISTORY[-1][0]) < 0.5:
+                    _BTC_REAL_5H_HISTORY[-1] = (t, lbl, p)
+                else:
+                    _BTC_REAL_5H_HISTORY.append((t, lbl, p))
+            elif (t - _BTC_REAL_5H_HISTORY[-1][0]) >= 15.0:
+                _BTC_REAL_5H_HISTORY.append((t, lbl, p))
+            if len(_BTC_REAL_5H_HISTORY) > 360:
+                del _BTC_REAL_5H_HISTORY[:-360]
     except Exception:
         pass
 
@@ -2910,7 +2912,8 @@ class IntradayWorker(QThread):
                     except Exception:
                         continue
 
-            cached_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff_ts]
+            with _btc_hist_lock:
+                cached_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= cutoff_ts]
             if len(cached_5h) >= 2:
                 times = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in cached_5h[-300:]]
                 prices = [x[2] for x in cached_5h[-300:]]
@@ -3384,7 +3387,8 @@ class IntradayChartDialog(QDialog):
 
             try:
                 _cut = time.time() - 5 * 3600
-                _pts = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut]
+                with _btc_hist_lock:
+                    _pts = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut]
                 if len(_pts) >= 2:
                     _t = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in _pts[-300:]]
                     _p = [x[2] for x in _pts[-300:]]
@@ -3670,7 +3674,7 @@ class ClockWindow(QWidget):
         self.hud_pulse_on = True
         
         try:
-            _cfg_init = json.load(open(os.path.join(CONFIG_DIR, "config.json"), encoding="utf-8"))
+            _cfg_init = _load_cfg()
             _ti = _cfg_init.get("theme_index", 0)
             _tnames = list(COLOR_THEMES.keys())
             _t0 = COLOR_THEMES[_tnames[_ti]] if 0 <= _ti < len(_tnames) else COLOR_THEMES[_tnames[0]]
@@ -4800,7 +4804,10 @@ class ClockWindow(QWidget):
         try:
             w, h = self._get_expanded_size()
             g = self.geometry()
-            scr = self.screen().availableGeometry()
+            scr_obj = self.screen() or QApplication.primaryScreen()
+            if scr_obj is None:
+                return
+            scr = scr_obj.availableGeometry()
             h = max(200, min(h, scr.height() - 24))
             y = g.y()
             if y + h > scr.bottom():
@@ -5090,7 +5097,8 @@ class ClockWindow(QWidget):
                 if self.active_chart_dlg.isVisible() and getattr(self.active_chart_dlg, "symbol_key", "") == "BTC":
                     self.active_chart_dlg.sync_live_quote(self.btc_data)
                     _cut_5h = time.time() - 5 * 3600
-                    _real_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut_5h]
+                    with _btc_hist_lock:
+                        _real_5h = [x for x in _BTC_REAL_5H_HISTORY if x[0] >= _cut_5h]
                     if len(_real_5h) >= 2 and len(getattr(self.active_chart_dlg.canvas, "prices", [])) < 2:
                         _t_list = [datetime.datetime.fromtimestamp(x[0]).strftime("%H:%M") for x in _real_5h[-300:]]
                         _p_list = [x[2] for x in _real_5h[-300:]]
