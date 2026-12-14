@@ -25,10 +25,8 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QVBoxLayout,
                              QTableWidget, QTableWidgetItem, QHeaderView, QDoubleSpinBox, QSpinBox,
                              QTabWidget, QScrollArea, QSizePolicy, QFrame, QLineEdit,
                              QGridLayout)
-from PyQt5.QtCore import Qt, QTimer, QPoint, QDate, QRect, QRectF, pyqtSignal, QThread, QSize
-from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QPainter, QIcon, QPixmap, QPen, QPolygon, QPainterPath, QLinearGradient, QFont, QTextDocument
-from PyQt5.QtCore import QUrl
-from PyQt5.QtGui import QCloseEvent
+from PyQt5.QtCore import Qt, QTimer, QPoint, QDate, QRect, QRectF, pyqtSignal, QThread, QSize, QUrl
+from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QPainter, QIcon, QPixmap, QPen, QPolygon, QPainterPath, QLinearGradient, QFont, QTextDocument, QCloseEvent
 
 def play_remind_sound():
     """归档到点提示音：先播自定义语音 wav，失败则系统提示音，再不行蜂鸣；全程异步、不弹窗、不抛异常。"""
@@ -212,7 +210,6 @@ def _load_macro_cache():
             return d.get("results", {}) or {}, d.get("judgments", {}) or {}
     except Exception as e:
         log_error(e, "_load_macro_cache")
-        pass
     return {}, {}
 
 def _save_macro_cache(results, judgments):
@@ -225,7 +222,6 @@ def _save_macro_cache(results, judgments):
                       f, ensure_ascii=False, indent=1)
     except Exception as e:
         log_error(e, "_save_macro_cache")
-        pass
 
 # ================= 宏观日历（Narwhal REST 主源 / GoBull .ics 兜底） =================
 MACRO_CAL_FILE = os.path.join(CONFIG_DIR, "macro_cal.json")
@@ -458,7 +454,6 @@ def _system_proxy():
             return "http://" + server.strip()
     except Exception as e:
         log_error(e, "_system_proxy")
-        pass
     return "http://127.0.0.1:7897"
 
 def _gcp_settings():
@@ -862,7 +857,6 @@ def _sina_flush(entries):
                 item["val"] = val
     except Exception as e:
         log_error(e, "_sina_flush")
-        pass
     finally:
         for item in entries.values():
             if item["val"] is None:
@@ -1252,7 +1246,6 @@ def set_autostart(enable):
             winreg.DeleteValue(key, "MarketDesktopClock")
         except Exception as e:
             log_error(e, "set_autostart")
-            pass
         winreg.CloseKey(key)
         return True
     except Exception:
@@ -2011,7 +2004,6 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 }
         except Exception as e:
             log_error(e, "get_quote")
-            pass
         return None
 
     def get_quote(self, target_type: str) -> dict:
@@ -2063,7 +2055,6 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                                     break
             except Exception as e:
                 log_error(e, "get_quote")
-                pass
 
         if latest <= 0 and not is_gold:
             # 东财仍失败时，新浪再兜底一次
@@ -2129,7 +2120,6 @@ class USStockQuoteSource(BaseQuoteSource):
                         }
         except Exception as e:
             log_error(e, "get_quote")
-            pass
         return {}
 
 
@@ -2211,7 +2201,6 @@ class InternationalQuoteSource(BaseQuoteSource):
                             }
         except Exception as e:
             log_error(e, "get_quote")
-            pass
 
         us_source = USStockQuoteSource()
         us_data = us_source.get_quote("IAU" if is_gold else "SLV")
@@ -2602,7 +2591,6 @@ class MacroDataWorker(QThread):
                         results[rule["key"]] = f"已公布: {act_str}{exp_str}"
         except Exception as e:
             log_error(e, "fetch_em_macro")
-            pass
 
         self.cached_judgments.update(judgments)
 
@@ -3413,7 +3401,6 @@ class IntradayChartDialog(QDialog):
                     self.on_data_ready(init_d)
             except Exception as e:
                 log_error(e, "start_worker")
-                pass
 
             self._btc_ui_timer = QTimer(self)
             self._btc_ui_timer.setInterval(150)
@@ -3450,7 +3437,6 @@ class IntradayChartDialog(QDialog):
                                 self._btc_latest_payload = dict(out)
                     except Exception as e:
                         log_error(e, "_btc_poll_loop")
-                        pass
                     if self._btc_stop_evt.wait(1.2):
                         break
 
@@ -4199,7 +4185,6 @@ class ClockWindow(QWidget):
                     _save_cfg(old)
         except Exception as e:
             log_error(e, "_save_snapshot")
-            pass
 
     # 收盘时点 -> 其后休市对比窗口(起, 止)
     # 收盘时点 -> 下一收盘时点（全程挂到下次收盘；15:00 段跨午夜到次日02:30）
@@ -4216,7 +4201,6 @@ class ClockWindow(QWidget):
                 _save_cfg(old)
         except Exception as e:
             log_error(e, "_update_refs")
-            pass
 
     def _update_refs(self, refs, live, data_obj, cfg_key, now, kind, symbol):
         """各收盘时点后短窗口内用实时价存基准；超窗/漏抓则起兜底线程拉新浪分钟线补。15:00段跨午夜兼容前一天。"""
@@ -4251,7 +4235,6 @@ class ClockWindow(QWidget):
             self._schedule_ref_fallback(refs, cfg_key, kind, symbol, slot, day, now)
         except Exception as e:
             log_error(e, "_schedule_ref_fallback")
-            pass
 
     _REF_ATTR = {"xag_refs": "xag_refs", "xau_refs": "xau_refs", "ag_refs": "ag_refs", "au_refs": "au_refs", "btc_refs": "btc_refs"}
     _REF_NAME = {"ag_refs": "沪银主力(AG0)", "au_refs": "沪金主力(AU0)", "xau_refs": "伦敦金(XAUUSD)", "xag_refs": "伦敦银现(AGUSDO)", "btc_refs": "比特币(BTCUSD)"}
@@ -4318,7 +4301,6 @@ class ClockWindow(QWidget):
                         self._record_close_to_sheet(cfg_key, slot, day, price)
                 except Exception as e:
                     log_error(e, "_record_close_worker")
-                    pass
                 return
             time.sleep(15)
 
@@ -4329,7 +4311,6 @@ class ClockWindow(QWidget):
                             self._record_close_worker, (cfg_key, slot, day, price))
         except Exception as e:
             log_error(e, "_record_close_to_sheet")
-            pass
 
     def _record_close_worker(self, cfg_key, slot, day, price):
         try:
@@ -4342,7 +4323,6 @@ class ClockWindow(QWidget):
                     _gcp_append_rows(CLOSE_SHEET, [CLOSE_SHEET_HEADER])
             except Exception as e:
                 log_error(e, "_record_close_worker")
-                pass
             exist = set()
             vals = []
             try:
@@ -4357,13 +4337,11 @@ class ClockWindow(QWidget):
                     _gcp_append_rows(CLOSE_SHEET, [CLOSE_SHEET_HEADER])
                 except Exception as e:
                     log_error(e, "worker")
-                    pass
             if (date_compact, slot, name) in exist:
                 return
             _gcp_append_rows(CLOSE_SHEET, [[date_compact, slot, name, round(float(price), 3)]])
         except Exception as e:
             log_error(e, "worker")
-            pass
 
     def _sync_refs_from_sheet(self):
         """启动时后台从 Google 台账收盘基准表回填各品种最新基准，开机即见云端已记的收盘价。"""
@@ -4416,7 +4394,6 @@ class ClockWindow(QWidget):
             self._sync_refs_from_sheet()
         except Exception as e:
             log_error(e, "_maybe_sync_refs_cloud")
-            pass
 
     def _fetch_slot_close(self, kind, symbol, slot, day):
         """从新浪当日分钟线(期货)或分时(外盘)取 slot 时点收盘价；取不到返回 0。"""
@@ -4855,7 +4832,6 @@ class ClockWindow(QWidget):
                 _save_cfg(old)
         except Exception as e:
             log_error(e, "_write_local_memos")
-            pass
 
     def _rebuild_memos(self, notes):
         self._memo_rebuilding = True
