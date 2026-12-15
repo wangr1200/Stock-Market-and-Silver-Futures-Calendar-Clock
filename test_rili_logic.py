@@ -119,6 +119,12 @@ check("合并双边费 80.54", abs(t16["fee"] - 80.54) < 1e-6)
 check("合并净赚 -130.54", abs(t16["net"] - (-130.54)) < 1e-6)
 check("合并不限对等: 卖3买4", t16["sell_lots"] == 3 and t16["buy_lots"] == 4)
 
+print("== 持仓表成交腿数 _session_lots ==")
+sl = create._session_lots(deals_tot)
+check("夜盘归次一交易日 卖2买2", sl.get(("20261216", "夜盘")) == (2, 2))
+check("日盘 卖1买2", sl.get(("20261216", "日盘")) == (1, 2))
+check("空成交返回空", create._session_lots([]) == {})
+
 print("== 成交排序键 _deal_time_key ==")
 def _d(date, session, moment):
     return ("ag2702", date, session, moment, "卖", "开", "10000", "1", "0", "0")

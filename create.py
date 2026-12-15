@@ -924,6 +924,30 @@ def _trade_day_totals(deals):
     return tot
 
 
+def _session_lots(deals):
+    """按 (期货交易日, 时段) 聚合卖开/买平手数，供持仓表并列展示成交腿数。
+    返回 {(trade_date, session): (sell_lots, buy_lots)}；卖腿=卖开，买腿=平今/平昨。"""
+    agg = {}
+    for d in deals:
+        try:
+            date = str(d[1]).strip()
+            session = str(d[2]).strip() or "未知"
+            trade = _trade_date(date, session)
+            direction = str(d[4]).strip()
+            oc = str(d[5]).strip()
+            lots = safe_float(d[7])
+        except Exception:
+            continue
+        if direction not in ("买", "卖"):
+            continue
+        cell = agg.setdefault((trade, session), [0.0, 0.0])
+        if direction == "卖" and oc == "开":
+            cell[0] += lots
+        elif direction == "买" and oc in ("平今", "平昨"):
+            cell[1] += lots
+    return {k: (int(v[0]), int(v[1])) for k, v in agg.items()}
+
+
 def _deal_time_key(d):
     """成交排序键：夜盘跨午夜，凌晨 00:00–02:30 归一到当晚 21:00 之后（小时 +24），
     避免凌晨单被晚间 23 点压过后排不上最近列表。"""
@@ -1686,8 +1710,8 @@ class TradeLedgerDialog(QDialog):
         self.pos_hist_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
         outer.addWidget(self.pos_hist_title)
         self.pos_hist_table = QTableWidget()
-        self.pos_hist_table.setColumnCount(4)
-        self.pos_hist_table.setHorizontalHeaderLabels(["日期", "买卖", "夜盘", "日盘"])
+        self.pos_hist_table.setColumnCount(6)
+        self.pos_hist_table.setHorizontalHeaderLabels(["日期", "买卖", "夜盘", "夜盘开/平", "日盘", "日盘开/平"])
         self.pos_hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.pos_hist_table.verticalHeader().setDefaultSectionSize(24)
         self.pos_hist_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1831,10 +1855,19 @@ class TradeLedgerDialog(QDialog):
             self.pos_title.setText("当前持仓（ag2702 · 空%d手 / 多%d手）" % (sell, buy))
         self.pos_summary.setText("合计持仓 %d 手　|　空单 %d 手　|　多单 %d 手　|　盯市盈亏合计 %s" % (tot, sell, buy, ("%+.2f" % pnl)))
         history = remote.get("history") or []
+        try:
+            _deals = list(getattr(self.parent(), "remote_deals", []) or [])
+        except Exception:
+            _deals = []
+        deal_map = _session_lots(_deals)
         def _h(v):
             return str(v) if v else "—"
-        hist_rows = [[str(d), str(s), _h(n), _h(dd)] for d, s, n, dd in reversed(history)]
-        self._fill_table(self.pos_hist_table, ["日期", "买卖", "夜盘", "日盘"], hist_rows)
+        def _lots(d, sess):
+            sl, bl = deal_map.get((str(d).strip(), sess), (0, 0))
+            return "%d/%d" % (sl, bl) if (sl + bl) > 0 else "—"
+        hist_rows = [[str(d), str(s), _h(n), _lots(d, "夜盘"), _h(dd), _lots(d, "日盘")]
+                     for d, s, n, dd in reversed(history)]
+        self._fill_table(self.pos_hist_table, ["日期", "买卖", "夜盘", "夜盘开/平", "日盘", "日盘开/平"], hist_rows)
         self.pos_hist_table.setFixedHeight(30 + len(hist_rows) * 24)
 
     def _refresh_trade(self):
