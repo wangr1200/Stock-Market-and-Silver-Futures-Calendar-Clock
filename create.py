@@ -3973,6 +3973,7 @@ class ClockWindow(QWidget):
         summary_layout.setSpacing(0)
         self.summary_latest = QLabel()
         self.summary_latest.setAlignment(Qt.AlignCenter)
+        self.summary_latest.setWordWrap(True)
         self.summary_latest.setStyleSheet("background: transparent; border: none;")
         summary_layout.addWidget(self.summary_latest)
         # 手动备忘：不限条数，一行排两条，本地 config + Google 备忘子表双份保存
@@ -4851,14 +4852,14 @@ class ClockWindow(QWidget):
             log_error(e, "MemoSync")
 
     def update_summary_board(self):
-        """刷新最新一笔成交显示。"""
+        """刷新最近 6 笔成交显示（按时间倒序）。"""
         try:
             _t = getattr(self, "_th_text", AR_TEXT)
             _m = getattr(self, "_th_muted", AR_MUTED)
             with self._pos_lock:
                 deals = list(getattr(self, "remote_deals", []))
 
-            # 全局最新一笔成交：按 (日期, 时, 分, 秒) 取最大，兼容正序/倒序两种存储；
+            # 按 (日期, 时, 分, 秒) 排序，兼容正序/倒序两种存储；
             # 不能按时刻文字字典序比较，凌晨 02:xx 会被晚间 21/22 点压过。
             def _latest_key(d):
                 try:
@@ -4867,28 +4868,33 @@ class ClockWindow(QWidget):
                     return (date, int(hh), int(mm), int(ss))
                 except Exception:
                     return ("", -1, -1, -1)
-            latest_html = ""
-            if deals:
-                try:
-                    latest = max(deals, key=_latest_key)
-                    _moment = str(latest[3]).strip()
-                    _dir = str(latest[4]).strip()
-                    _oc = str(latest[5]).strip() if len(latest) > 5 else ""
-                    _price = str(latest[6]).strip()
-                    _lots = str(latest[7]).strip() if len(latest) > 7 and str(latest[7]).strip() not in ("", "None") else ""
-                    _lots_txt = ("　<span style=" + "'" + "color:%s;font-weight:bold;'" % _t + "'" + ">%s手</span>") % _lots if _lots else ""
-                    _is_light_row = (self.current_bg_color or "").lower() == "#f3f5f8"
-                    _up_row = "#dc2626" if _is_light_row else AR_UP
-                    _dn_row = "#16a34a" if _is_light_row else AR_DOWN
-                    _dir_color = _up_row if _dir == "买" else _dn_row
-                    latest_html = (
-                        '<div style="text-align:center;font-size:20px;font-weight:bold;color:%s;padding:0px;">'
-                        '<span style="color:%s;">%s</span>　<span style="color:%s;font-weight:bold;">%s%s</span>　<span style="color:%s;">%s</span>%s</div>'
-                    ) % (_t, _m, _moment, _dir_color, _dir, _oc, _t, _price, _lots_txt)
-                except Exception:
-                    latest_html = ""
 
-            self.summary_latest.setText(latest_html)
+            lines = []
+            if deals:
+                recent = sorted(deals, key=_latest_key, reverse=True)[:6]
+                _is_light_row = (self.current_bg_color or "").lower() == "#f3f5f8"
+                _up_row = "#dc2626" if _is_light_row else AR_UP
+                _dn_row = "#16a34a" if _is_light_row else AR_DOWN
+                for latest in recent:
+                    try:
+                        _moment = str(latest[3]).strip()
+                        _dir = str(latest[4]).strip()
+                        _oc = str(latest[5]).strip() if len(latest) > 5 else ""
+                        _price = str(latest[6]).strip()
+                        _lots = str(latest[7]).strip() if len(latest) > 7 and str(latest[7]).strip() not in ("", "None") else ""
+                        _lots_txt = ("　<span style='color:%s;'>%s手</span>") % (_m, _lots) if _lots else ""
+                        _dir_color = _up_row if _dir == "买" else _dn_row
+                        lines.append(
+                            '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
+                            '<span style="color:%s;">%s</span>　'
+                            '<span style="color:%s;">%s%s</span>　'
+                            '<span style="color:%s;">%s</span>%s</div>'
+                            % (_t, _m, _moment, _dir_color, _dir, _oc, _t, _price, _lots_txt)
+                        )
+                    except Exception:
+                        continue
+
+            self.summary_latest.setText("".join(lines))
         except Exception as e:
             log_error(e, "SummaryBoard")
 
