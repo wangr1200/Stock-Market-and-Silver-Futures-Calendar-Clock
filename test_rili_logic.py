@@ -53,6 +53,32 @@ check("7月夏令时内", create._is_eu_dst(dt(2024, 7, 15, 12)) is True)
 check("10月边界后出夏", create._is_eu_dst(dt(2024, 10, 27, 11)) is False)
 check("12月非夏令时", create._is_eu_dst(dt(2024, 12, 10, 12)) is False)
 
+print("== 对冲T小结 _t_offset_groups ==")
+def _deal(date, session, direction, oc, lots, fee, pnl):
+    return ("ag2702", date, session, "10:00:00", direction, oc, "10000",
+            str(lots), ("%.2f" % fee), ("%.2f" % pnl))
+
+# 夜盘对冲：2 卖开 对 2 买平（平今+平昨都算买）
+deals_t = [
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, -660),
+    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 630),
+    # 日盘不对冲：3 卖开 对 2 买平，应排除
+    _deal("20261215", "日盘", "卖", "开", 1, 11.40, 0),
+    _deal("20261215", "日盘", "卖", "开", 1, 11.39, 0),
+    _deal("20261215", "日盘", "卖", "开", 1, 11.39, 0),
+    _deal("20261215", "日盘", "买", "平今", 1, 11.37, -525),
+    _deal("20261215", "日盘", "买", "平今", 1, 11.37, 495),
+]
+tg = create._t_offset_groups(deals_t)
+check("仅对冲夜盘组入选", len(tg) == 1 and tg[0]["session"] == "夜盘")
+check("卖开/买平各2手", tg and tg[0]["sell_lots"] == 2 and tg[0]["buy_lots"] == 2)
+check("平仓盈亏 -30.00", tg and abs(tg[0]["pnl"] - (-30.0)) < 1e-6)
+check("双边手续费 46.40", tg and abs(tg[0]["fee"] - 46.40) < 1e-6)
+check("净赚 -76.40", tg and abs(tg[0]["net"] - (-76.40)) < 1e-6)
+check("无成交返回空", create._t_offset_groups([]) == [])
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
