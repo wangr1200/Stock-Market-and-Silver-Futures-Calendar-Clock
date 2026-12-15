@@ -861,6 +861,21 @@ def _t_offset_groups(deals):
     return out
 
 
+def _deal_time_key(d):
+    """成交排序键：夜盘跨午夜，凌晨 00:00–02:30 归一到当晚 21:00 之后（小时 +24），
+    避免凌晨单被晚间 23 点压过后排不上最近列表。"""
+    try:
+        date = str(d[1]).strip()
+        session = str(d[2]).strip() if len(d) > 2 else ""
+        hh, mm, ss = str(d[3]).strip().split(":")
+        hh, mm, ss = int(hh), int(mm), int(ss)
+        if session == "夜盘" and hh < 3:
+            hh += 24
+        return (date, hh, mm, ss)
+    except Exception:
+        return ("", -1, -1, -1)
+
+
 # ================= 新浪行情合并请求 =================
 # 7 个行情线程每 3 秒各自请求一次 hq.sinajs.cn，其实标的可以一次 list= 批量取回。
 # 这里做请求合并：同一轮里各线程登记自己需要的标的，由第一个线程统一发一次请求，
@@ -4905,19 +4920,10 @@ class ClockWindow(QWidget):
             with self._pos_lock:
                 deals = list(getattr(self, "remote_deals", []))
 
-            # 按 (日期, 时, 分, 秒) 排序，兼容正序/倒序两种存储；
-            # 不能按时刻文字字典序比较，凌晨 02:xx 会被晚间 21/22 点压过。
-            def _latest_key(d):
-                try:
-                    date = str(d[1]).strip()
-                    hh, mm, ss = str(d[3]).strip().split(":")
-                    return (date, int(hh), int(mm), int(ss))
-                except Exception:
-                    return ("", -1, -1, -1)
-
+            # 按 (日期, 归一化时, 分, 秒) 排序；夜盘凌晨单 +24h，避免被晚间 23 点压过。
             lines = []
             if deals:
-                recent = sorted(deals, key=_latest_key, reverse=True)[:6]
+                recent = sorted(deals, key=_deal_time_key, reverse=True)[:6]
                 _is_light_row = (self.current_bg_color or "").lower() == "#f3f5f8"
                 _up_row = "#dc2626" if _is_light_row else AR_UP
                 _dn_row = "#16a34a" if _is_light_row else AR_DOWN

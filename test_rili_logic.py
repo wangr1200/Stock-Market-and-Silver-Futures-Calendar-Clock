@@ -79,6 +79,20 @@ check("双边手续费 46.40", tg and abs(tg[0]["fee"] - 46.40) < 1e-6)
 check("净赚 -76.40", tg and abs(tg[0]["net"] - (-76.40)) < 1e-6)
 check("无成交返回空", create._t_offset_groups([]) == [])
 
+print("== 成交排序键 _deal_time_key ==")
+def _d(date, session, moment):
+    return ("ag2702", date, session, moment, "卖", "开", "10000", "1", "0", "0")
+
+d_night_late = _d("20261215", "夜盘", "23:45:58")
+d_night_early = _d("20261215", "夜盘", "02:16:51")
+d_day = _d("20261215", "日盘", "14:59:34")
+order = sorted([d_night_late, d_night_early, d_day], key=create._deal_time_key, reverse=True)
+check("夜盘凌晨02:16排在23:45之前", order[0] is d_night_early)
+check("23:45 次之", order[1] is d_night_late)
+check("日盘14:59 不跨午夜归一", order[2] is d_day)
+check("凌晨键小时+24", create._deal_time_key(d_night_early)[1] == 26)
+check("晚间键不加24", create._deal_time_key(d_night_late)[1] == 23)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
