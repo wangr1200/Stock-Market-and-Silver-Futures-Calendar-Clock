@@ -2499,7 +2499,7 @@ class MacroDataWorker(QThread):
             "must": ["美国", "CPI"],
             "exclude": ["核心"],
             "actual": r"CPI(?:同比|年率)(?:增长|上涨|上升|录得|为)?\s*(\d+(?:\.\d+)?)\s*%",
-            "consensus": r"预期(?:为)?\s*(\d+(?:\.\d+)?)\s*%",
+            "consensus": r"(?:预期|预估)(?:为|值)?\s*(\d+(?:\.\d+)?)\s*%",
             "unit": "%",
         },
         {
@@ -2507,7 +2507,7 @@ class MacroDataWorker(QThread):
             "must": ["美国", "PPI"],
             "exclude": ["核心"],
             "actual": r"PPI(?:同比|年率)(?:增长|上涨|上升|录得|为)?\s*(\d+(?:\.\d+)?)\s*%",
-            "consensus": r"预期(?:为)?\s*(\d+(?:\.\d+)?)\s*%",
+            "consensus": r"(?:预期|预估)(?:为|值)?\s*(\d+(?:\.\d+)?)\s*%",
             "unit": "%",
         },
         {
