@@ -86,23 +86,30 @@ check("缺列容错不崩", thin["n"] == 1 and thin["pnl"] == 0.0 and thin["fee"
 print("== 当日T汇总 _summarize_t ==")
 summarize_t = create.ClockWindow._summarize_t
 
-def trow(direction, price, lots, fee, pnl):
-    return ["ag2702", "20261215", "日盘", "13:00", direction, "开", str(price), str(lots), str(fee), str(pnl)]
+def trow(direction, price, lots, fee, pnl, oc="开"):
+    return ["ag2702", "20261215", "日盘", "13:00", direction, oc, str(price), str(lots), str(fee), str(pnl)]
 
-t1 = [trow("卖", 10203, 1, 11.49, 0), trow("买", 10168, 1, 11.45, 2310)]
+t1 = [trow("卖", 10203, 1, 11.49, 0), trow("买", 10168, 1, 11.45, -525, "平今")]
 r = summarize_t(None, t1)
 check("T 笔数=2", r["n"] == 2)
 check("T 卖/买各1", r["sell_n"] == 1 and r["buy_n"] == 1)
 check("T 毛点差=10203-10168=+35", r["gross_pts"] == 35.0)
-check("T 盈亏=2310", r["pnl"] == 2310.0)
+check("T 盈亏=-525", r["pnl"] == -525.0)
 check("T 手续费=22.94", abs(r["fee"] - 22.94) < 1e-6)
-check("T 净额=2287.06", abs(r["net"] - 2287.06) < 1e-6)
-check("T 净额折点=净额/15", abs(r["net_points"] - 2287.06 / 15.0) < 1e-6)
+check("T 净额=-547.94", abs(r["net"] - (-547.94)) < 1e-6)
+check("T 净额折点=净额/15", abs(r["net_points"] - (-547.94) / 15.0) < 1e-6)
 
-t2 = [trow("卖", 10060, 2, 11.33, 0), trow("买", 10095, 1, 11.37, -525)]
+t2 = [trow("卖", 10060, 2, 11.33, 0), trow("买", 10095, 1, 11.37, -525, "平今")]
 r2 = summarize_t(None, t2)
 check("T 手数加权毛点差=10060*2-10095=10025", r2["gross_pts"] == 10025.0)
 check("T 多手卖笔数=1", r2["sell_n"] == 1)
+
+t3 = t1 + [trow("买", 9901, 1, 11.35, 9165, "平昨")]
+r3 = summarize_t(None, t3)
+check("T 剔除平昨笔数=2", r3["n"] == 2)
+check("T 剔除平昨盈亏不计", r3["pnl"] == -525.0)
+check("T 剔除平昨手续费不计", abs(r3["fee"] - 22.94) < 1e-6)
+check("T 毛点差买入腿含平昨", r3["buy_n"] == 2 and r3["gross_pts"] == 10203 - 10168 - 9901)
 
 empty_t = summarize_t(None, [])
 check("T 空组毛点差=0", empty_t["gross_pts"] == 0.0 and empty_t["net"] == 0.0)

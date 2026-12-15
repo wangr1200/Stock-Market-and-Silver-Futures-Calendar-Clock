@@ -4623,16 +4623,21 @@ class ClockWindow(QWidget):
                 "net": net, "points": net / DEFAULT_AG_MULTIPLIER}
 
     def _summarize_t(self, rows):
-        """当日窗口（昨夜盘+今日日盘）T 汇总：毛点差=Σ卖开价×手−Σ买平价×手；
-        净额=平仓盈亏−手续费；净额折点=净额/乘数。返回汇总 dict。"""
+        """当日窗口 T 汇总。净额/折点剔除平昨历史仓兑现，只算本轮纯 T；
+        毛点差=Σ卖开价×手−Σ买平价×手（含平昨买入腿，先平后补也算一轮 T）。返回汇总 dict。"""
         pnl = fee = 0.0
         sell_val = buy_val = 0.0
         sell_n = buy_n = 0
+        kept = 0
         for d in rows:
             if len(d) <= 9:
                 continue
-            pnl += safe_float(d[9])
-            fee += safe_float(d[8])
+            open_close = str(d[5]).strip()
+            is_zuo = open_close == "平昨"
+            if not is_zuo:
+                kept += 1
+                pnl += safe_float(d[9])
+                fee += safe_float(d[8])
             price = safe_float(d[6])
             lots = safe_float(d[7]) or 1.0
             direction = str(d[4]).strip()
@@ -4643,7 +4648,7 @@ class ClockWindow(QWidget):
                 buy_val += price * lots
                 buy_n += 1
         net = pnl - fee
-        return {"n": len(rows), "pnl": pnl, "fee": fee, "net": net,
+        return {"n": kept, "pnl": pnl, "fee": fee, "net": net,
                 "net_points": net / DEFAULT_AG_MULTIPLIER,
                 "gross_pts": sell_val - buy_val,
                 "sell_n": sell_n, "buy_n": buy_n}
