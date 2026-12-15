@@ -3994,35 +3994,6 @@ class ClockWindow(QWidget):
         self._memo_ui_timer = QTimer(self)
         self._memo_ui_timer.timeout.connect(self._sync_memos_from_cloud)
         self._memo_ui_timer.start(5000)
-        sum_row = QHBoxLayout()
-        sum_row.setContentsMargins(0, 0, 0, 0)
-        sum_row.setSpacing(0)
-        self.summary_day = QLabel()
-        self.summary_day.setAlignment(Qt.AlignCenter)
-        self.summary_day.setWordWrap(True)
-        self.summary_day.setStyleSheet("background: transparent; border: none;")
-        self.summary_day.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.summary_day.setMinimumHeight(48)
-        self.summary_night = QLabel()
-        self.summary_night.setAlignment(Qt.AlignCenter)
-        self.summary_night.setWordWrap(True)
-        self.summary_night.setStyleSheet("background: transparent; border: none;")
-        self.summary_night.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.summary_night.setMinimumHeight(48)
-        self.summary_t = QLabel()
-        self.summary_t.setAlignment(Qt.AlignCenter)
-        self.summary_t.setWordWrap(True)
-        self.summary_t.setStyleSheet("background: transparent; border: none;")
-        self.summary_t.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.summary_t.setMinimumHeight(44)
-        sum_sep = QFrame()
-        sum_sep.setFrameShape(QFrame.VLine)
-        sum_sep.setStyleSheet("color: rgba(255,255,255,0.12);")
-        sum_row.addWidget(self.summary_day, 1)
-        sum_row.addWidget(sum_sep)
-        sum_row.addWidget(self.summary_night, 1)
-        summary_layout.addLayout(sum_row)
-        summary_layout.addWidget(self.summary_t)
         c_layout.addWidget(self.summary_card)
 
         c_layout.addWidget(self.silver_board)
@@ -4609,96 +4580,6 @@ class ClockWindow(QWidget):
         except Exception as e:
             log_error(e, "FundBoard")
 
-    def _summarize_group(self, rows):
-        """对一组成交套用小结规则：奇数剔最早一笔，偶数全算；返回汇总 dict。"""
-        rows = list(rows)
-        rows.sort(key=lambda d: d[3].strip() if len(d) > 3 else "")
-        n_all = len(rows)
-        kept = rows[1:] if n_all % 2 == 1 else rows
-        dropped = n_all % 2 == 1
-        pnl = sum(safe_float(d[9]) for d in kept if len(d) > 9)
-        fee = sum(safe_float(d[8]) for d in kept if len(d) > 8)
-        net = pnl - fee
-        return {"n": n_all, "dropped": dropped, "pnl": pnl, "fee": fee,
-                "net": net, "points": net / DEFAULT_AG_MULTIPLIER}
-
-    def _summarize_t(self, rows):
-        """当日窗口 T 汇总。净额/折点剔除平昨历史仓兑现，只算本轮纯 T；
-        毛点差=Σ卖开价×手−Σ买平价×手（含平昨买入腿，先平后补也算一轮 T）。返回汇总 dict。"""
-        pnl = fee = 0.0
-        sell_val = buy_val = 0.0
-        sell_n = buy_n = 0
-        kept = 0
-        for d in rows:
-            if len(d) <= 9:
-                continue
-            open_close = str(d[5]).strip()
-            is_zuo = open_close == "平昨"
-            if not is_zuo:
-                kept += 1
-                pnl += safe_float(d[9])
-                fee += safe_float(d[8])
-            price = safe_float(d[6])
-            lots = safe_float(d[7]) or 1.0
-            direction = str(d[4]).strip()
-            if direction == "卖":
-                sell_val += price * lots
-                sell_n += 1
-            elif direction == "买":
-                buy_val += price * lots
-                buy_n += 1
-        net = pnl - fee
-        return {"n": kept, "pnl": pnl, "fee": fee, "net": net,
-                "net_points": net / DEFAULT_AG_MULTIPLIER,
-                "gross_pts": sell_val - buy_val,
-                "sell_n": sell_n, "buy_n": buy_n}
-
-    def _t_window_rows(self, deals, now):
-        """T 窗口成交筛选（昨15:00→今15:00）。
-        21:00 后当晚新夜盘属下一交易日，T 冻结到上一交易日：只取上一交易日日盘+其前夜盘；
-        凌晨 00:00-02:30 的夜盘仍属当前交易日，正常纳入。"""
-        today = now.strftime("%Y%m%d")
-        yesterday = (now - datetime.timedelta(days=1)).strftime("%Y%m%d")
-        day_before = (now - datetime.timedelta(days=2)).strftime("%Y%m%d")
-        evening = now.hour >= 21
-        rows = []
-        for d in deals:
-            if len(d) <= 3:
-                continue
-            date = str(d[1]).strip()
-            kind = self._classify_session(d)
-            if evening:
-                if kind == "日盘" and date == yesterday:
-                    rows.append(d)
-                elif kind == "夜盘" and date == day_before:
-                    rows.append(d)
-            else:
-                if kind == "日盘" and date == today:
-                    rows.append(d)
-                elif kind == "夜盘" and date == yesterday:
-                    rows.append(d)
-        return rows
-
-    def _classify_session(self, d):
-        """按时段列优先、时刻兜底，返回 '夜盘' / '日盘' / None。"""
-        session = str(d[2]).strip() if len(d) > 2 else ""
-        moment = str(d[3]).strip() if len(d) > 3 else ""
-        if "夜" in session:
-            return "夜盘"
-        if "日" in session:
-            return "日盘"
-        if not moment:
-            return None
-        try:
-            hh = int(moment.split(":")[0])
-        except Exception:
-            return None
-        if hh >= 21 or hh <= 2:
-            return "夜盘"
-        if 9 <= hh <= 15:
-            return "日盘"
-        return None
-
     def _add_memo_row(self, item=""):
         if isinstance(item, str):
             text, ts = item.strip(), ""
@@ -4970,41 +4851,12 @@ class ClockWindow(QWidget):
             log_error(e, "MemoSync")
 
     def update_summary_board(self):
-        """夜盘(21:00-02:30)、日盘(09:00-15:00)分两段小结；奇数剔最早一笔，偶数全算。"""
+        """刷新最新一笔成交显示。"""
         try:
-            now = now_cn()
-            _t = getattr(self, "_th_text", AR_TEXT); _m = getattr(self, "_th_muted", AR_MUTED)
-            _a = getattr(self, "_th_accent", AR_ACCENT)
-            today = now.strftime("%Y%m%d")
-            yesterday = (now - datetime.timedelta(days=1)).strftime("%Y%m%d")
+            _t = getattr(self, "_th_text", AR_TEXT)
+            _m = getattr(self, "_th_muted", AR_MUTED)
             with self._pos_lock:
                 deals = list(getattr(self, "remote_deals", []))
-
-            night, day = [], []
-            for d in deals:
-                if len(d) <= 3:
-                    continue
-                date = str(d[1]).strip()
-                kind = self._classify_session(d)
-                if kind == "夜盘" and date in (today, yesterday):
-                    night.append(d)
-                elif kind == "日盘" and date == today:
-                    day.append(d)
-
-            def _block(name, sess, rows, color_title):
-                g = self._summarize_group(rows)
-                if g["n"] == 0:
-                    return ('<div style="text-align:center;font-size:12px;color:%s;padding:2px 0;">%s：暂无成交</div>' % (_m, name))
-                if g["net"] >= 0:
-                    net_color, net_str = AR_UP, "+%.2f 元" % g["net"]
-                else:
-                    net_color, net_str = AR_DOWN, "%.2f 元" % g["net"]
-                sess_html = '<span style="font-size:9px;color:%s;"> %s</span>' % (_m, sess)
-                return (
-                    '<div style="text-align:center;font-size:11px;color:%s;padding:3px 0 1px 0;">%s%s · %d 笔</div>'
-                    '<div style="text-align:center;font-size:14px;font-weight:bold;color:%s;">%s</div>'
-                    '<div style="text-align:center;font-size:10px;color:%s;line-height:1.3;">手续费 %.2f　折合 %.1f 点</div>'
-                ) % (color_title, name, sess_html, g["n"], net_color, net_str, _t, g["fee"], g["points"])
 
             # 全局最新一笔成交：按 (日期, 时, 分, 秒) 取最大，兼容正序/倒序两种存储；
             # 不能按时刻文字字典序比较，凌晨 02:xx 会被晚间 21/22 点压过。
@@ -5037,24 +4889,6 @@ class ClockWindow(QWidget):
                     latest_html = ""
 
             self.summary_latest.setText(latest_html)
-            self.summary_day.setText(_block("日盘", "09:00-15:00", day, _a))
-            self.summary_night.setText(_block("夜盘", "21:00-02:30", night, _a))
-
-            tg = self._summarize_t(self._t_window_rows(deals, now))
-            if tg["n"] == 0:
-                t_html = '<div style="text-align:center;font-size:12px;color:%s;padding:2px 0;">今日T：暂无成交</div>' % _m
-            else:
-                gc = AR_UP if tg["gross_pts"] >= 0 else AR_DOWN
-                nc = AR_UP if tg["net"] >= 0 else AR_DOWN
-                gs = ("+%.1f" % tg["gross_pts"]) if tg["gross_pts"] >= 0 else "%.1f" % tg["gross_pts"]
-                ns = ("+%.2f" % tg["net"]) if tg["net"] >= 0 else "%.2f" % tg["net"]
-                nps = ("+%.1f" % tg["net_points"]) if tg["net_points"] >= 0 else "%.1f" % tg["net_points"]
-                t_html = (
-                    '<div style="text-align:center;font-size:11px;color:%s;padding:3px 0 1px 0;">今日T · %d笔（卖%d/买%d）</div>'
-                    '<div style="text-align:center;font-size:13px;font-weight:bold;">'
-                    '<span style="color:%s;">毛 %s 点</span>　<span style="color:%s;">净 %s 元（%s 点）</span></div>'
-                ) % (_a, tg["n"], tg["sell_n"], tg["buy_n"], gc, gs, nc, ns, nps)
-            self.summary_t.setText(t_html)
         except Exception as e:
             log_error(e, "SummaryBoard")
 
