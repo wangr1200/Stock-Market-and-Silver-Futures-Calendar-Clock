@@ -4958,9 +4958,8 @@ class ClockWindow(QWidget):
                         '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
                         '<span style="color:%s;">●</span>　<span style="color:%s;">%s</span>　'
                         '平仓盈亏 <span style="color:%s;">%s</span>　'
-                        '双边手续费 <span style="color:%s;">%.2f</span>　'
                         '净赚 <span style="color:%s;">%s</span></div>'
-                        % (_t, pnl_c, _m, g["session"], pnl_c, pnl_txt, _m, g["fee"], net_c, net_txt))
+                        % (_t, pnl_c, _m, g["session"], pnl_c, pnl_txt, net_c, net_txt))
                 self.summary_t_brief.setText("".join(brief_lines))
             except Exception as e:
                 log_error(e, "SummaryBrief")
