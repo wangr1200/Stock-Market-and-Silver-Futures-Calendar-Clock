@@ -693,34 +693,43 @@ def _fnum(v):
 POS_SHEET = "最近10日持仓"
 
 
-def fetch_positions():
-    """读取 Google「最近10日持仓」子表，返回当前持仓汇总 dict；失败抛异常。
-    该表为纵向逐日表（日期｜买卖｜持仓量），保留最近10个交易日；
-    界面只展示最新一行（最近交易日）的持仓，不累加历史各行。
-    持仓手数/方向以台账录入（截图）为准，不按现价重算。
-    rows: [(date, direction, lots, price, prev_settle)]
-    """
-    values = _gcp_read_cached(POS_SHEET, "A1:C100")
+def _parse_positions(values):
+    """解析持仓表二维数组（含表头）。history 每项 (date, direction, night, day)；
+    latest 为最后一条有效行 (date, direction, night, day) 或 None。"""
     history = []
     latest = None
     for row in values[1:]:
-        if not row or len(row) < 3 or row[1] in (None, ""):
+        if not row or len(row) < 2 or row[1] in (None, ""):
             continue
         try:
             direction = str(row[1]).strip()
-            lots = int(float(str(row[2])))
+            night = int(float(str(row[2]))) if len(row) > 2 and str(row[2]).strip() not in ("", "None") else 0
+            day = int(float(str(row[3]))) if len(row) > 3 and str(row[3]).strip() not in ("", "None") else 0
         except Exception:
             continue
-        if lots <= 0:
+        if night <= 0 and day <= 0:
             continue
         date = str(row[0]) if len(row) > 0 and row[0] is not None else ""
-        history.append((date, direction, lots))
-        latest = (date, direction, lots)  # 覆盖为最后一条（最新交易日）
+        history.append((date, direction, night, day))
+        latest = (date, direction, night, day)
+    return history, latest
+
+
+def fetch_positions():
+    """读取 Google「最近10日持仓」子表，返回当前持仓汇总 dict；失败抛异常。
+    该表为纵向逐日表（日期｜买卖｜夜盘持仓｜日盘持仓），保留最近10个交易日；
+    夜盘持仓=02:30 收盘后，日盘持仓=15:00 收盘后；界面只展示最新一行的持仓，
+    不累加历史各行。持仓手数/方向以台账录入（截图）为准，不按现价重算。
+    history 每项: (date, direction, night_lots, day_lots)。
+    """
+    values = _gcp_read_cached(POS_SHEET, "A1:D100")
+    history, latest = _parse_positions(values)
     if latest is None:
         return {"rows": [], "lots": 0, "sell": 0, "buy": 0,
                 "side": "卖", "is_long": False, "avg_price": 0.0,
                 "pnl": None, "margin": None, "history": []}
-    date, direction, lots = latest
+    date, direction, night, day = latest
+    lots = day if day > 0 else night  # 当前持仓：日盘收盘后优先，缺则夜盘后
     rows = [(date, direction, lots, 0.0, "")]
     sell = lots if direction == "卖" else 0
     buy = lots if direction == "买" else 0
@@ -1677,8 +1686,8 @@ class TradeLedgerDialog(QDialog):
         self.pos_hist_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
         outer.addWidget(self.pos_hist_title)
         self.pos_hist_table = QTableWidget()
-        self.pos_hist_table.setColumnCount(3)
-        self.pos_hist_table.setHorizontalHeaderLabels(["日期", "买卖", "持仓量"])
+        self.pos_hist_table.setColumnCount(4)
+        self.pos_hist_table.setHorizontalHeaderLabels(["日期", "买卖", "夜盘", "日盘"])
         self.pos_hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.pos_hist_table.verticalHeader().setDefaultSectionSize(24)
         self.pos_hist_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1822,8 +1831,10 @@ class TradeLedgerDialog(QDialog):
             self.pos_title.setText("当前持仓（ag2702 · 空%d手 / 多%d手）" % (sell, buy))
         self.pos_summary.setText("合计持仓 %d 手　|　空单 %d 手　|　多单 %d 手　|　盯市盈亏合计 %s" % (tot, sell, buy, ("%+.2f" % pnl)))
         history = remote.get("history") or []
-        hist_rows = [[str(d), str(s), str(lots)] for d, s, lots in reversed(history)]
-        self._fill_table(self.pos_hist_table, ["日期", "买卖", "持仓量"], hist_rows)
+        def _h(v):
+            return str(v) if v else "—"
+        hist_rows = [[str(d), str(s), _h(n), _h(dd)] for d, s, n, dd in reversed(history)]
+        self._fill_table(self.pos_hist_table, ["日期", "买卖", "夜盘", "日盘"], hist_rows)
         self.pos_hist_table.setFixedHeight(30 + len(hist_rows) * 24)
 
     def _refresh_trade(self):

@@ -133,6 +133,29 @@ check("日盘14:59 不跨午夜归一", order[2] is d_day)
 check("凌晨键小时+24", create._deal_time_key(d_night_early)[1] == 26)
 check("晚间键不加24", create._deal_time_key(d_night_late)[1] == 23)
 
+print("== 持仓表夜盘/日盘两列 _parse_positions ==")
+pos_values = [
+    ["日期", "买卖", "夜盘持仓", "日盘持仓"],
+    ["20261215", "卖", "12", "11"],
+    ["20261216", "卖", "", "12"],
+    ["20261214", "卖", "", ""],
+]
+ph, plast = create._parse_positions(pos_values)
+check("空两手数行跳过", len(ph) == 2)
+check("首行夜盘12日盘11", ph[0] == ("20261215", "卖", 12, 11))
+check("次行夜盘0日盘12", ph[1] == ("20261216", "卖", 0, 12))
+check("latest 取最后一条", plast == ("20261216", "卖", 0, 12))
+lots_d = plast[3] if plast[3] > 0 else plast[2]
+check("日盘优先取12", lots_d == 12)
+
+pos_night_only = [
+    ["日期", "买卖", "夜盘持仓", "日盘持仓"],
+    ["20261216", "卖", "9", ""],
+]
+nh, nlast = create._parse_positions(pos_night_only)
+n_lots = nlast[3] if nlast[3] > 0 else nlast[2]
+check("日盘空回落夜盘9", n_lots == 9)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
