@@ -6134,6 +6134,21 @@ class ClockWindow(QWidget):
             else:
                 return "<span style='color: #ef4444;'>%02d分%02d秒</span>" % (mins, secs)
 
+        def _fmt_ago(sec_val):
+            sec_val = max(0, int(sec_val))
+            days = sec_val // 86400
+            hours = (sec_val % 86400) // 3600
+            mins = (sec_val % 3600) // 60
+            secs = sec_val % 60
+            if days > 0:
+                return "%d天%d时前" % (days, hours)
+            elif hours > 0:
+                return "%d时%02d分前" % (hours, mins)
+            elif mins > 0:
+                return "%d分%02d秒前" % (mins, secs)
+            else:
+                return "%d秒前" % secs
+
         if upcoming:
             expanded = getattr(self, "macro_expanded", False)
             visible = upcoming if expanded else upcoming[:1]
@@ -6156,10 +6171,12 @@ class ClockWindow(QWidget):
 
                 if diff.total_seconds() <= 0:
                     res_str = self.macro_results.get(ev_name, "已公布: 数据正在同步中")
+                    ago_sec = int(-diff.total_seconds())
+                    ago_str = f" <span style='color: {_m}; font-size: 10px;'>· {_fmt_ago(ago_sec)}</span>"
                     rows_html += (
                         f'<tr>'
                         f'<td align="left" width="42%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_t}; padding: 1px 2px; {b_top}">{left_cell}</td>'
-                        f'<td align="right" width="58%" style="font-size: 11px; font-weight: bold; color: {_res_c}; padding: 1px 2px; {b_top}">{res_str}</td>'
+                        f'<td align="right" width="58%" style="font-size: 11px; font-weight: bold; color: {_res_c}; padding: 1px 2px; {b_top}">{res_str}{ago_str}</td>'
                         f'</tr>'
                     )
                 else:
