@@ -4009,6 +4009,12 @@ class ClockWindow(QWidget):
         self.summary_night.setStyleSheet("background: transparent; border: none;")
         self.summary_night.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.summary_night.setMinimumHeight(48)
+        self.summary_t = QLabel()
+        self.summary_t.setAlignment(Qt.AlignCenter)
+        self.summary_t.setWordWrap(True)
+        self.summary_t.setStyleSheet("background: transparent; border: none;")
+        self.summary_t.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.summary_t.setMinimumHeight(44)
         sum_sep = QFrame()
         sum_sep.setFrameShape(QFrame.VLine)
         sum_sep.setStyleSheet("color: rgba(255,255,255,0.12);")
@@ -4016,6 +4022,7 @@ class ClockWindow(QWidget):
         sum_row.addWidget(sum_sep)
         sum_row.addWidget(self.summary_night, 1)
         summary_layout.addLayout(sum_row)
+        summary_layout.addWidget(self.summary_t)
         c_layout.addWidget(self.summary_card)
 
         c_layout.addWidget(self.silver_board)
@@ -4615,6 +4622,58 @@ class ClockWindow(QWidget):
         return {"n": n_all, "dropped": dropped, "pnl": pnl, "fee": fee,
                 "net": net, "points": net / DEFAULT_AG_MULTIPLIER}
 
+    def _summarize_t(self, rows):
+        """当日窗口（昨夜盘+今日日盘）T 汇总：毛点差=Σ卖开价×手−Σ买平价×手；
+        净额=平仓盈亏−手续费；净额折点=净额/乘数。返回汇总 dict。"""
+        pnl = fee = 0.0
+        sell_val = buy_val = 0.0
+        sell_n = buy_n = 0
+        for d in rows:
+            if len(d) <= 9:
+                continue
+            pnl += safe_float(d[9])
+            fee += safe_float(d[8])
+            price = safe_float(d[6])
+            lots = safe_float(d[7]) or 1.0
+            direction = str(d[4]).strip()
+            if direction == "卖":
+                sell_val += price * lots
+                sell_n += 1
+            elif direction == "买":
+                buy_val += price * lots
+                buy_n += 1
+        net = pnl - fee
+        return {"n": len(rows), "pnl": pnl, "fee": fee, "net": net,
+                "net_points": net / DEFAULT_AG_MULTIPLIER,
+                "gross_pts": sell_val - buy_val,
+                "sell_n": sell_n, "buy_n": buy_n}
+
+    def _t_window_rows(self, deals, now):
+        """T 窗口成交筛选（昨15:00→今15:00）。
+        21:00 后当晚新夜盘属下一交易日，T 冻结到上一交易日：只取上一交易日日盘+其前夜盘；
+        凌晨 00:00-02:30 的夜盘仍属当前交易日，正常纳入。"""
+        today = now.strftime("%Y%m%d")
+        yesterday = (now - datetime.timedelta(days=1)).strftime("%Y%m%d")
+        day_before = (now - datetime.timedelta(days=2)).strftime("%Y%m%d")
+        evening = now.hour >= 21
+        rows = []
+        for d in deals:
+            if len(d) <= 3:
+                continue
+            date = str(d[1]).strip()
+            kind = self._classify_session(d)
+            if evening:
+                if kind == "日盘" and date == yesterday:
+                    rows.append(d)
+                elif kind == "夜盘" and date == day_before:
+                    rows.append(d)
+            else:
+                if kind == "日盘" and date == today:
+                    rows.append(d)
+                elif kind == "夜盘" and date == yesterday:
+                    rows.append(d)
+        return rows
+
     def _classify_session(self, d):
         """按时段列优先、时刻兜底，返回 '夜盘' / '日盘' / None。"""
         session = str(d[2]).strip() if len(d) > 2 else ""
@@ -4975,6 +5034,22 @@ class ClockWindow(QWidget):
             self.summary_latest.setText(latest_html)
             self.summary_day.setText(_block("日盘", "09:00-15:00", day, _a))
             self.summary_night.setText(_block("夜盘", "21:00-02:30", night, _a))
+
+            tg = self._summarize_t(self._t_window_rows(deals, now))
+            if tg["n"] == 0:
+                t_html = '<div style="text-align:center;font-size:12px;color:%s;padding:2px 0;">今日T：暂无成交</div>' % _m
+            else:
+                gc = AR_UP if tg["gross_pts"] >= 0 else AR_DOWN
+                nc = AR_UP if tg["net"] >= 0 else AR_DOWN
+                gs = ("+%.1f" % tg["gross_pts"]) if tg["gross_pts"] >= 0 else "%.1f" % tg["gross_pts"]
+                ns = ("+%.2f" % tg["net"]) if tg["net"] >= 0 else "%.2f" % tg["net"]
+                nps = ("+%.1f" % tg["net_points"]) if tg["net_points"] >= 0 else "%.1f" % tg["net_points"]
+                t_html = (
+                    '<div style="text-align:center;font-size:11px;color:%s;padding:3px 0 1px 0;">今日T · %d笔（卖%d/买%d）</div>'
+                    '<div style="text-align:center;font-size:13px;font-weight:bold;">'
+                    '<span style="color:%s;">毛 %s 点</span>　<span style="color:%s;">净 %s 元（%s 点）</span></div>'
+                ) % (_a, tg["n"], tg["sell_n"], tg["buy_n"], gc, gs, nc, ns, nps)
+            self.summary_t.setText(t_html)
         except Exception as e:
             log_error(e, "SummaryBoard")
 
