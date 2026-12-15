@@ -6175,8 +6175,8 @@ class ClockWindow(QWidget):
                     ago_str = f" <span style='color: {_m}; font-size: 10px;'>· {_fmt_ago(ago_sec)}</span>"
                     rows_html += (
                         f'<tr>'
-                        f'<td align="left" width="42%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_t}; padding: 1px 2px; {b_top}">{left_cell}</td>'
-                        f'<td align="right" width="58%" style="font-size: 11px; font-weight: bold; color: {_res_c}; padding: 1px 2px; {b_top}">{res_str}{ago_str}</td>'
+                        f'<td align="left" width="36%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_t}; padding: 1px 2px; {b_top}">{left_cell}</td>'
+                        f'<td align="right" width="64%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_res_c}; padding: 1px 2px; {b_top}">{res_str}{ago_str}</td>'
                         f'</tr>'
                     )
                 else:
@@ -6190,8 +6190,8 @@ class ClockWindow(QWidget):
                         cd_str = cd_main
                     rows_html += (
                         f'<tr>'
-                        f'<td align="left" width="42%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_t}; padding: 1px 2px; {b_top}">{a_link}</td>'
-                        f'<td align="right" width="58%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_m}; padding: 1px 2px; {b_top}">{cd_str}</td>'
+                        f'<td align="left" width="36%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_t}; padding: 1px 2px; {b_top}">{a_link}</td>'
+                        f'<td align="right" width="64%" style="white-space: nowrap; font-size: 11px; font-weight: bold; color: {_m}; padding: 1px 2px; {b_top}">{cd_str}</td>'
                         f'</tr>'
                     )
                     
