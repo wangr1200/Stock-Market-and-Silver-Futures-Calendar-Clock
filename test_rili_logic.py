@@ -79,6 +79,46 @@ check("双边手续费 46.40", tg and abs(tg[0]["fee"] - 46.40) < 1e-6)
 check("净赚 -76.40", tg and abs(tg[0]["net"] - (-76.40)) < 1e-6)
 check("无成交返回空", create._t_offset_groups([]) == [])
 
+print("== 期货交易日归并 _trade_date ==")
+check("夜盘归次一交易日", create._trade_date("20261215", "夜盘") == "20261216")
+check("日盘归当日", create._trade_date("20261215", "日盘") == "20261215")
+check("周五夜盘顺延到下周一", create._trade_date("20261218", "夜盘") == "20261221")
+check("周四夜盘归次日周五", create._trade_date("20261217", "夜盘") == "20261218")
+
+deals_td = [
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, 100),
+    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 50),
+    _deal("20261216", "日盘", "卖", "开", 1, 11.40, 0),
+    _deal("20261216", "日盘", "卖", "开", 1, 11.39, 0),
+    _deal("20261216", "日盘", "买", "平今", 1, 11.37, 200),
+    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -80),
+]
+tg2 = create._t_offset_groups(deals_td)
+latest2 = max(g["trade_date"] for g in tg2)
+tg2f = [g for g in tg2 if g["trade_date"] == latest2]
+check("同交易日夜盘+日盘两行保留", len(tg2f) == 2)
+check("日盘排在夜盘前", tg2f[0]["session"] == "日盘" and tg2f[1]["session"] == "夜盘")
+check("两组都归 20261216", all(g["trade_date"] == "20261216" for g in tg2f))
+
+print("== 交易日合并总盈亏 _trade_day_totals ==")
+deals_tot = [
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
+    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, 100),
+    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 50),
+    _deal("20261216", "日盘", "卖", "开", 1, 11.40, 0),
+    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -120),
+    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -80),
+]
+tot = create._trade_day_totals(deals_tot)
+t16 = tot["20261216"]
+check("合并平仓盈亏 -50.00", abs(t16["pnl"] - (-50.0)) < 1e-6)
+check("合并双边费 80.54", abs(t16["fee"] - 80.54) < 1e-6)
+check("合并净赚 -130.54", abs(t16["net"] - (-130.54)) < 1e-6)
+check("合并不限对等: 卖3买4", t16["sell_lots"] == 3 and t16["buy_lots"] == 4)
+
 print("== 成交排序键 _deal_time_key ==")
 def _d(date, session, moment):
     return ("ag2702", date, session, moment, "卖", "开", "10000", "1", "0", "0")

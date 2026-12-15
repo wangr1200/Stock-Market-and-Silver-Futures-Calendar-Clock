@@ -820,18 +820,42 @@ def fetch_deal_records():
     return records
 
 
+def _next_workday(dt):
+    """日期顺延到下一工作日：周六 +2 天到周一，周日 +1 天到周一，其余不动。"""
+    w = dt.weekday()  # 周一=0 … 周日=6
+    if w == 5:
+        dt += datetime.timedelta(days=2)
+    elif w == 6:
+        dt += datetime.timedelta(days=1)
+    return dt
+
+
+def _trade_date(date, session):
+    """期货交易日还原：夜盘（前一晚 21:00 起）归次一交易日，跳过周末；日盘归当日。
+    date 为台账留存的 YYYYMMDD 自然日。"""
+    try:
+        dt = datetime.datetime.strptime(date, "%Y%m%d")
+        if session == "夜盘":
+            dt = _next_workday(dt + datetime.timedelta(days=1))
+        return dt.strftime("%Y%m%d")
+    except Exception:
+        return date
+
+
 def _t_offset_groups(deals):
-    """按 (日期, 时段) 分组成交，统计对冲 T 小结。
+    """按 (期货交易日, 时段) 分组成交，统计对冲 T 小结。
 
     deals 元组: (合约, 日期, 时段, 时刻, 买卖, 开平, 价, 手数, 手续费, 平仓盈亏)。
-    买腿含平今/平昨（平就是买）；卖腿只算卖开。仅当卖开手数 == 买平手数 > 0
-    （该时段底仓不变、纯对冲）时纳入小结。返回 dict 列表，按日期/时段排序。
+    买腿含平今/平昨（平就是买）；卖腿只算卖开。夜盘/日盘各自独立判断
+    卖开手数 == 买平手数 > 0（该时段底仓不变、纯对冲）。返回 dict 列表，
+    按交易日、日盘在前夜盘在后排序。
     """
     groups = {}
     for d in deals:
         try:
             date = str(d[1]).strip()
             session = str(d[2]).strip() or "未知"
+            trade = _trade_date(date, session)
             direction = str(d[4]).strip()
             oc = str(d[5]).strip()
             lots = safe_float(d[7])
@@ -841,8 +865,8 @@ def _t_offset_groups(deals):
             continue
         if direction not in ("买", "卖"):
             continue
-        g = groups.setdefault((date, session), {"sell_lots": 0.0, "buy_lots": 0.0,
-                                                "sell_fee": 0.0, "buy_fee": 0.0, "pnl": 0.0})
+        g = groups.setdefault((trade, session), {"sell_lots": 0.0, "buy_lots": 0.0,
+                                                 "sell_fee": 0.0, "buy_fee": 0.0, "pnl": 0.0})
         if direction == "卖" and oc == "开":
             g["sell_lots"] += lots
             g["sell_fee"] += fee
@@ -851,14 +875,44 @@ def _t_offset_groups(deals):
             g["buy_fee"] += fee
             g["pnl"] += pnl
     out = []
-    for (date, session), g in groups.items():
+    for (trade, session), g in groups.items():
         if g["sell_lots"] > 0 and g["sell_lots"] == g["buy_lots"]:
             fee = g["sell_fee"] + g["buy_fee"]
-            out.append({"date": date, "session": session,
+            out.append({"trade_date": trade, "date": trade, "session": session,
                         "sell_lots": int(g["sell_lots"]), "buy_lots": int(g["buy_lots"]),
                         "pnl": g["pnl"], "fee": fee, "net": g["pnl"] - fee})
-    out.sort(key=lambda x: (x["date"], x["session"]))
+    out.sort(key=lambda x: (x["trade_date"], 0 if x["session"] == "日盘" else 1))
     return out
+
+
+def _trade_day_totals(deals):
+    """按期货交易日汇总全部成交（不对冲对等不设门槛）：平仓盈亏取买平腿合计，
+    手续费为全部成交双边费，净赚 = 平仓盈亏 − 手续费。返回 {trade_date: dict}。"""
+    tot = {}
+    for d in deals:
+        try:
+            date = str(d[1]).strip()
+            session = str(d[2]).strip() or "未知"
+            trade = _trade_date(date, session)
+            direction = str(d[4]).strip()
+            oc = str(d[5]).strip()
+            lots = safe_float(d[7])
+            fee = safe_float(d[8])
+            pnl = safe_float(d[9])
+        except Exception:
+            continue
+        if direction not in ("买", "卖"):
+            continue
+        g = tot.setdefault(trade, {"sell_lots": 0.0, "buy_lots": 0.0, "fee": 0.0, "pnl": 0.0})
+        g["fee"] += fee
+        if direction == "卖" and oc == "开":
+            g["sell_lots"] += lots
+        elif direction == "买" and oc in ("平今", "平昨"):
+            g["buy_lots"] += lots
+            g["pnl"] += pnl
+    for g in tot.values():
+        g["net"] = g["pnl"] - g["fee"]
+    return tot
 
 
 def _deal_time_key(d):
@@ -4948,24 +5002,38 @@ class ClockWindow(QWidget):
 
             self.summary_latest.setText("".join(lines))
 
-            # 对冲时段小结：仅当某时段卖开手数 == 买平手数（底仓不变）才显示
+            # 小结：最新交易日下，日盘/夜盘各自对冲行 + 一行合并今日总盈亏
             try:
+                totals = _trade_day_totals(deals)
                 t_groups = _t_offset_groups(deals)
-                if t_groups:
-                    latest_date = max(g["date"] for g in t_groups)
-                    t_groups = [g for g in t_groups if g["date"] == latest_date]
                 brief_lines = []
-                for g in t_groups:
-                    pnl_c = AR_UP if g["pnl"] >= 0 else AR_DOWN
-                    net_c = AR_UP if g["net"] >= 0 else AR_DOWN
-                    pnl_txt = ("+%.2f" % g["pnl"]) if g["pnl"] >= 0 else "%.2f" % g["pnl"]
-                    net_txt = ("+%.2f" % g["net"]) if g["net"] >= 0 else "%.2f" % g["net"]
+                if totals:
+                    latest_trade = max(totals.keys())
+                    for g in [x for x in t_groups if x["trade_date"] == latest_trade]:
+                        pnl_c = AR_UP if g["pnl"] >= 0 else AR_DOWN
+                        net_c = AR_UP if g["net"] >= 0 else AR_DOWN
+                        pnl_txt = ("+%.2f" % g["pnl"]) if g["pnl"] >= 0 else "%.2f" % g["pnl"]
+                        net_txt = ("+%.2f" % g["net"]) if g["net"] >= 0 else "%.2f" % g["net"]
+                        is_night = g["session"] == "夜盘"
+                        icon = "☾" if is_night else "●"
+                        icon_c = AR_ACCENT if is_night else pnl_c
+                        brief_lines.append(
+                            '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
+                            '<span style="color:%s;">%s</span>　<span style="color:%s;">%s</span>　'
+                            '平仓盈亏 <span style="color:%s;">%s</span>　'
+                            '净赚 <span style="color:%s;">%s</span></div>'
+                            % (_t, icon_c, icon, _m, g["session"], pnl_c, pnl_txt, net_c, net_txt))
+                    t = totals[latest_trade]
+                    pnl_c = AR_UP if t["pnl"] >= 0 else AR_DOWN
+                    net_c = AR_UP if t["net"] >= 0 else AR_DOWN
+                    pnl_txt = ("+%.2f" % t["pnl"]) if t["pnl"] >= 0 else "%.2f" % t["pnl"]
+                    net_txt = ("+%.2f" % t["net"]) if t["net"] >= 0 else "%.2f" % t["net"]
                     brief_lines.append(
                         '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
-                        '<span style="color:%s;">●</span>　<span style="color:%s;">%s</span>　'
-                        '平仓盈亏 <span style="color:%s;">%s</span>　'
+                        '<span style="color:%s;">●</span>　<span style="color:%s;">合并</span>　'
+                        '今日总盈亏 <span style="color:%s;">%s</span>　'
                         '净赚 <span style="color:%s;">%s</span></div>'
-                        % (_t, pnl_c, _m, g["session"], pnl_c, pnl_txt, net_c, net_txt))
+                        % (_t, AR_ACCENT, _m, pnl_c, pnl_txt, net_c, net_txt))
                 self.summary_t_brief.setText("".join(brief_lines))
             except Exception as e:
                 log_error(e, "SummaryBrief")
