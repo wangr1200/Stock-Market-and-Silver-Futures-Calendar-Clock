@@ -5476,7 +5476,7 @@ class ClockWindow(QWidget):
         slv_chg = safe_float(d_slv.get('change', 0))
         btc_chg = safe_float(d_btc.get('change', 0))
 
-        # 休市快照判定：非交易时段把期货/外盘/ETF 的涨跌列置灰并标注"休市快照"；BTC 7×24 恒实时
+        # 休市判定：非交易时段把期货/外盘/ETF 的涨跌列置灰；BTC 7×24 恒实时
         def _us_market_live(now):
             # 美股常规盘（美东 09:30–16:00），按美东本地时段判断，自动适配夏令/冬令；失败回退固定窗口
             try:
@@ -5548,7 +5548,7 @@ class ClockWindow(QWidget):
         slv_color = GRAY if not _live_map.get("SLV", True) else (AR_UP if slv_chg >= 0 else AR_DOWN)
         btc_color = AR_UP if btc_chg >= 0 else AR_DOWN
 
-        def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True, ref_note="", ref_note_color=None, is_live=True):
+        def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True, ref_note="", ref_note_color=None):
             ref_note_color = ref_note_color or _m
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
@@ -5558,10 +5558,9 @@ class ClockWindow(QWidget):
             chg_txt = str(d_obj.get("change", "--"))
             pct_txt = str(d_obj.get("change_pct", "--"))
             note_html = (f'<div style="font-size:10px;font-weight:normal;color:{ref_note_color};padding-top:2px;white-space:nowrap;">{ref_note}</div>' if ref_note else "")
-            snap_html = "" if is_live else f'<div style="font-size:10px;font-weight:normal;color:{_m};padding-top:2px;white-space:nowrap;">休市快照</div>'
             return (
                 f'<tr>'
-                f'<td width="40%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a>{note_html}{snap_html}</td>'
+                f'<td width="40%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a>{note_html}</td>'
                 f'<td width="22%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
                 f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
                 f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 4px 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
@@ -5579,13 +5578,13 @@ class ClockWindow(QWidget):
 
         rows = (
             header_row +
-            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref_note, ag_ref_color, _live_map.get("AG", True)) +
-            _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref_note, xag_ref_color, _live_map.get("XAG", True)) +
-            _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref_note, au_ref_color, _live_map.get("AU", True)) +
-            _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref_note, xau_ref_color, _live_map.get("XAU", True)) +
-            _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True, "", None, _live_map.get("IAU", True)) +
-            _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True, "", None, _live_map.get("SLV", True)) +
-            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref_note, btc_ref_color, True)
+            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref_note, ag_ref_color) +
+            _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref_note, xag_ref_color) +
+            _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref_note, au_ref_color) +
+            _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref_note, xau_ref_color) +
+            _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True, "", None) +
+            _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True, "", None) +
+            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref_note, btc_ref_color)
         )
 
         html_text = (
