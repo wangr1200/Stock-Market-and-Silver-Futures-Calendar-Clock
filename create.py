@@ -23,10 +23,10 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QVBoxLayout,
                              QHBoxLayout, QGraphicsDropShadowEffect, QPushButton, 
                              QDialog, QCalendarWidget, QSlider, QCheckBox, 
                              QFormLayout, QComboBox, QColorDialog, QSystemTrayIcon, QMenu, QAction,
-                             QTableWidget, QTableWidgetItem, QHeaderView, QDoubleSpinBox, QSpinBox,
-                             QTabWidget, QScrollArea, QSizePolicy, QFrame, QLineEdit,
+                             QTableWidget, QTableWidgetItem, QHeaderView, QSpinBox,
+                             QSizePolicy, QLineEdit,
                              QGridLayout)
-from PyQt5.QtCore import Qt, QTimer, QPoint, QDate, QRect, QRectF, pyqtSignal, QThread, QSize, QUrl
+from PyQt5.QtCore import Qt, QTimer, QPoint, QRect, QRectF, pyqtSignal, QThread, QSize, QUrl
 from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QPainter, QIcon, QPixmap, QPen, QPolygon, QPainterPath, QLinearGradient, QFont, QTextDocument, QCloseEvent
 
 def play_remind_sound():
@@ -615,12 +615,12 @@ def _gcp_read(sheet_name, a1_range):
     _, _, _, sid = _gcp_settings()
     if not sid:
         raise RuntimeError("google spreadsheet id 未配置")
-    sess = _gcp_session()
     rng = "'%s'!%s" % (sheet_name, a1_range)
     url = "https://sheets.googleapis.com/v4/spreadsheets/%s/values/%s" % (sid, quote(rng, safe="!':"))
     last_err = None
     for attempt in range(2):
         try:
+            sess = _gcp_session()
             g = sess.get(url, timeout=T_GCP)
             if g.status_code != 200:
                 raise RuntimeError("google read %s: HTTP %s %s" % (sheet_name, g.status_code, g.text[:200]))
@@ -628,6 +628,11 @@ def _gcp_read(sheet_name, a1_range):
         except Exception as e:
             last_err = e
             if attempt == 0:
+                # 连接/鉴权类抖动后丢弃线程内旧会话，下次重建新 session，避免沿用旧连接池/代理状态
+                try:
+                    _gcp_local.session = None
+                except Exception:
+                    pass
                 time.sleep(2.5)
             else:
                 raise
@@ -1811,9 +1816,6 @@ class TradeLedgerDialog(QDialog):
             fund = None
         if not remote:
             remote = {"rows": [], "lots": 0, "sell": 0, "buy": 0, "side": "卖", "is_long": False, "avg_price": 0.0, "pnl": None, "margin": None}
-        _tot = int(remote["lots"])
-        _sell = int(remote["sell"])
-        _buy = int(remote["buy"])
         curr_p = safe_float(getattr(self.parent(), "silver_data", {}).get("price", 0), 0) if self.parent() else 0.0
         _pnl = remote.get("pnl")
         if _pnl is None:
@@ -2485,7 +2487,6 @@ class InternationalQuoteSource(BaseQuoteSource):
     def get_quote(self, target_type: str, contract: str = "") -> dict:
         is_gold = ("金" in target_type or "XAU" in target_type.upper())
         fmt = "%.2f" if is_gold else "%.3f"
-        headers_sina = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
         sym_candidates = ["XAU", "hf_XAU", "GC00Y"] if is_gold else ["XAG", "hf_XAG", "SI00Y"]
         raws = sina_raw(sym_candidates, 2.5)
         for sym in sym_candidates:
@@ -3894,11 +3895,9 @@ class IntradayChartDialog(QDialog):
         avgs = data.get("avgs", [])
         pre_close = data.get("pre_close", 0.0)
         if prices:
-            latest = prices[-1]
             live_p = safe_float(self.initial_quote.get("price", 0.0), 0.0)
             live_c = safe_float(self.initial_quote.get("change", 0.0), 0.0)
             if live_p > 0:
-                latest = live_p
                 prices[-1] = live_p
                 if abs(live_c) < live_p * 0.25:
                     pre_close = live_p - live_c
@@ -4087,6 +4086,8 @@ class ClockWindow(QWidget):
 
         self.saved_calc_params = {"comm_idx": 0, "dir_idx": 1, "open_price": 12335.0, "lots": 1, "comm_rate": 0.0090}
         self._pos_lock = threading.Lock()
+        self._refs_lock = threading.Lock()
+        self._pos_executor = ThreadPoolExecutor(max_workers=4)
         self._pos_stop_evt = threading.Event()
         self._pos_thread = None
         # 短命兜底/落存线程去重登记：同 key 已有存活线程则不重复拉起
@@ -4505,50 +4506,50 @@ class ClockWindow(QWidget):
                 return
             # 持仓/资金/成交/备忘四路并发拉取，单路异常独立隔离；整轮再兜底一层，避免未预期异常打死轮询线程
             try:
-                with ThreadPoolExecutor(max_workers=4) as ex:
-                    f_pos = ex.submit(_fetch_pos)
-                    f_fund = ex.submit(fetch_fund)
-                    f_deals = ex.submit(fetch_deal_records)
-                    f_memos = ex.submit(fetch_memos)
+                ex = self._pos_executor
+                f_pos = ex.submit(_fetch_pos)
+                f_fund = ex.submit(fetch_fund)
+                f_deals = ex.submit(fetch_deal_records)
+                f_memos = ex.submit(fetch_memos)
 
-                    try:
-                        pos = f_pos.result()
-                        with self._pos_lock:
-                            self.remote_pos = pos
-                        pos_snap = {"lots": pos["lots"], "side": pos["side"],
-                                    "avg_price": pos["avg_price"], "rows": pos["rows"],
-                                    "pnl": pos.get("pnl"), "margin": pos.get("margin"),
-                                    "commission": pos.get("commission"),
-                                    "buy_one": pos.get("buy_one"),
-                                    "sell_one": pos.get("sell_one"),
-                                    "history": pos.get("history", [])}
-                    except Exception as e:
-                        log_error(e, "PosPoll")
-                    try:
-                        fund = f_fund.result()
-                        with self._pos_lock:
-                            self.remote_fund = fund
-                        fund_snap = {"equity": fund["equity"], "available": fund["available"],
-                                     "margin": fund["margin"], "risk": fund["risk"]}
-                    except Exception as e:
-                        log_error(e, "FundPoll")
-                    try:
-                        deals = f_deals.result()
-                        with self._pos_lock:
-                            self.remote_deals = deals
-                            if deals:
-                                # 跟随当前持仓合约：优先最近一笔卖腿（卖开）合约，否则最新一笔合约
-                                cur = next((d[0] for d in deals if d[4] == "卖"), deals[0][0])
-                                self.ag_contract = _normalize_ag_contract(cur)
-                    except Exception as e:
-                        log_error(e, "DealsPoll")
-                    try:
-                        cloud_memos = f_memos.result()
-                        with self._memo_lock:
-                            if not self._memo_dirty:
-                                self.remote_memos = cloud_memos
-                    except Exception as e:
-                        log_error(e, "MemoPoll")
+                try:
+                    pos = f_pos.result()
+                    with self._pos_lock:
+                        self.remote_pos = pos
+                    pos_snap = {"lots": pos["lots"], "side": pos["side"],
+                                "avg_price": pos["avg_price"], "rows": pos["rows"],
+                                "pnl": pos.get("pnl"), "margin": pos.get("margin"),
+                                "commission": pos.get("commission"),
+                                "buy_one": pos.get("buy_one"),
+                                "sell_one": pos.get("sell_one"),
+                                "history": pos.get("history", [])}
+                except Exception as e:
+                    log_error(e, "PosPoll")
+                try:
+                    fund = f_fund.result()
+                    with self._pos_lock:
+                        self.remote_fund = fund
+                    fund_snap = {"equity": fund["equity"], "available": fund["available"],
+                                 "margin": fund["margin"], "risk": fund["risk"]}
+                except Exception as e:
+                    log_error(e, "FundPoll")
+                try:
+                    deals = f_deals.result()
+                    with self._pos_lock:
+                        self.remote_deals = deals
+                        if deals:
+                            # 跟随当前持仓合约：优先最近一笔卖腿（卖开）合约，否则最新一笔合约
+                            cur = next((d[0] for d in deals if d[4] == "卖"), deals[0][0])
+                            self.ag_contract = _normalize_ag_contract(cur)
+                except Exception as e:
+                    log_error(e, "DealsPoll")
+                try:
+                    cloud_memos = f_memos.result()
+                    with self._memo_lock:
+                        if not self._memo_dirty:
+                            self.remote_memos = cloud_memos
+                except Exception as e:
+                    log_error(e, "MemoPoll")
 
                 self._save_snapshot(pos_snap, fund_snap)
             except Exception as e:
@@ -4600,9 +4601,6 @@ class ClockWindow(QWidget):
             slot = self._ref_slot_now(hhmm)
             if not slot:
                 return
-            cur = refs.get(slot)
-            if self._ref_date_fresh(slot, cur, day, prev_day, hhmm):
-                return
             now_min = now.hour * 60 + now.minute
             start_min = self.SLOT_START_MIN.get(slot, 0)
             if slot == "15:00":
@@ -4613,13 +4611,21 @@ class ClockWindow(QWidget):
             # 交兜底线程拉该时点分钟线收盘价，避免外盘现货报价偏离收盘写成脏基准。
             if in_window and live and kind == "crypto":
                 price = safe_float((data_obj or {}).get("price", 0), 0.0)
-                if price > 0 and not self._ref_is_stale_prev(data_obj) \
-                        and not self._ref_price_out_of_range(data_obj, price) \
-                        and not self._ref_price_anomaly(refs, price, kind):
-                    refs[slot] = {"date": day, "price": price}
-                    self._save_refs(cfg_key, refs)
+                refs_snapshot, do_save = None, False
+                with self._refs_lock:
+                    cur = refs.get(slot)
+                    if self._ref_date_fresh(slot, cur, day, prev_day, hhmm):
+                        return
+                    if price > 0 and not self._ref_is_stale_prev(data_obj) \
+                            and not self._ref_price_out_of_range(data_obj, price) \
+                            and not self._ref_price_anomaly(refs, price, kind):
+                        refs[slot] = {"date": day, "price": price}
+                        refs_snapshot = dict(refs)
+                        do_save = True
+                if do_save:
+                    self._save_refs(cfg_key, refs_snapshot)
                     self._record_close_to_sheet(cfg_key, slot, day, price)
-                    return
+                return
             # 缺基准：冷却后走兜底拉新浪分钟线/分时补该时点收盘价
             self._schedule_ref_fallback(refs, cfg_key, kind, symbol, slot, day, now)
         except Exception as e:
@@ -4677,16 +4683,21 @@ class ClockWindow(QWidget):
             if price > 0:
                 try:
                     refs = getattr(self, self._REF_ATTR[cfg_key], {})  # 取最新 dict，不用启动早期的旧引用
-                    cur = refs.get(slot)
-                    cur_price = safe_float(cur.get("price", 0), 0.0) if isinstance(cur, dict) else 0.0
-                    _hhmm = now_cn().strftime("%H:%M")
-                    fresh = self._ref_date_fresh(slot, cur, day, prev_day, _hhmm) and cur_price > 0
-                    if fresh and abs(price - cur_price) / cur_price <= 0.03:
-                        return  # 已有当日基准且与分钟线收盘价吻合，不覆盖
-                    # 已有基准与分钟线价偏离超 3%，视为旧值脏价，用分钟线收盘价纠正
-                    if not self._ref_price_anomaly(refs, price, kind):
-                        refs[slot] = {"date": day, "price": price}
-                        self._save_refs(cfg_key, refs)
+                    refs_snapshot, do_save = None, False
+                    with self._refs_lock:
+                        cur = refs.get(slot)
+                        cur_price = safe_float(cur.get("price", 0), 0.0) if isinstance(cur, dict) else 0.0
+                        _hhmm = now_cn().strftime("%H:%M")
+                        fresh = self._ref_date_fresh(slot, cur, day, prev_day, _hhmm) and cur_price > 0
+                        if fresh and abs(price - cur_price) / cur_price <= 0.03:
+                            return  # 已有当日基准且与分钟线收盘价吻合，不覆盖
+                        # 已有基准与分钟线价偏离超 3%，视为旧值脏价，用分钟线收盘价纠正
+                        if not self._ref_price_anomaly(refs, price, kind):
+                            refs[slot] = {"date": day, "price": price}
+                            refs_snapshot = dict(refs)
+                            do_save = True
+                    if do_save:
+                        self._save_refs(cfg_key, refs_snapshot)
                         self._record_close_to_sheet(cfg_key, slot, day, price)
                 except Exception as e:
                     log_error(e, "_record_close_worker")
@@ -4760,14 +4771,19 @@ class ClockWindow(QWidget):
                         continue
                     _today = now_cn().strftime("%Y-%m-%d")
                     _prev = (now_cn() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-                    cur = refs.get(slot)
-                    # 本地已有新鲜基准（含 15:00 段跨午夜沿用昨日），不被云端回填覆盖
-                    _hhmm = now_cn().strftime("%H:%M")
-                    if cur and self._ref_date_fresh(slot, cur, _today, _prev, _hhmm):
-                        continue
                     day_dash = "%s-%s-%s" % (dc[:4], dc[4:6], dc[6:8]) if len(dc) == 8 else dc
-                    refs[slot] = {"date": day_dash, "price": price}
-                    self._save_refs(cfg, refs)
+                    refs_snapshot, do_save = None, False
+                    with self._refs_lock:
+                        cur = refs.get(slot)
+                        # 本地已有新鲜基准（含 15:00 段跨午夜沿用昨日），不被云端回填覆盖
+                        _hhmm = now_cn().strftime("%H:%M")
+                        if cur and self._ref_date_fresh(slot, cur, _today, _prev, _hhmm):
+                            continue
+                        refs[slot] = {"date": day_dash, "price": price}
+                        refs_snapshot = dict(refs)
+                        do_save = True
+                    if do_save:
+                        self._save_refs(cfg, refs_snapshot)
             except Exception as e:
                 log_error(e, "RefBackfill")
         # 纳入 aux 登记：同 key 去重、退出时 join、结束自动移除，避免网慢时挂多个回填线程
@@ -5338,63 +5354,31 @@ class ClockWindow(QWidget):
 
     def update_compact_pnl(self):
         try:
-            _t = getattr(self, "_th_text", AR_TEXT); _m = getattr(self, "_th_muted", AR_MUTED)
+            _m = getattr(self, "_th_muted", AR_MUTED)
             _mbg = (self.current_bg_color or "").lower()
             _dash = "rgba(148,163,184,0.35)" if _mbg == "#f3f5f8" else "rgba(255,255,255,0.12)"
-            p_data = dict(getattr(self, 'saved_calc_params', {"comm_idx": 0, "dir_idx": 1, "open_price": 12335.0, "lots": 1, "comm_rate": 0.0090}))
+            p_data = dict(getattr(self, 'saved_calc_params', {"comm_idx": 0, "open_price": 12335.0, "lots": 1, "comm_rate": 0.0090}))
             with self._pos_lock:
                 remote = getattr(self, "remote_pos", None)
-            if remote and int(remote.get("lots", 0) or 0) > 0:
-                p_data["open_price"] = remote["avg_price"]
-                p_data["lots"] = remote["lots"]
-                p_data["dir_idx"] = 0 if remote["is_long"] else 1
-                p_data["is_empty"] = False
-            else:
-                p_data["is_empty"] = True
-            comm_idx = p_data.get("comm_idx", 0)
-            comm_type = "沪银" if comm_idx == 0 else "沪金"
-            mult = DEFAULT_AG_MULTIPLIER if comm_idx == 0 else DEFAULT_AU_MULTIPLIER
-            mult_unit = "千克/手" if comm_idx == 0 else "克/手"
-
-            curr_p = safe_float(self.silver_data.get('price', 12341.0), 12341.0) if comm_type == "沪银" else safe_float(self.gold_data.get('price', 852.50), 852.50)
-
-            open_p = p_data.get("open_price", 12335.0)
-            lots = p_data.get("lots", 1)
-            dir_idx = p_data.get("dir_idx", 1)
-            is_long = (dir_idx == 0)
-
-            dir_str = "多头" if is_long else "空头"
-            open_str = "%s开仓价: %.1f  (%d手)" % (dir_str, open_p, lots)
-
-            is_empty = p_data.get("is_empty", False)
-
+            is_empty = not remote or int(remote.get("lots", 0) or 0) <= 0
             if is_empty:
-                pnl_color = AR_MUTED
-                pnl_str = "持仓状态: 空仓观望"
-                open_str = "当前无持仓 (0手)"
                 comm_str = "持仓数据以 Google 台账为准"
             else:
-                diff = (curr_p - open_p) if is_long else (open_p - curr_p)
-                gross_pnl = diff * mult * lots
-
-                remote_buy = remote.get("buy_one") if remote else None
-                remote_sell = remote.get("sell_one") if remote else None
+                p_data["open_price"] = remote["avg_price"]
+                p_data["lots"] = remote["lots"]
+                comm_idx = p_data.get("comm_idx", 0)
+                mult = DEFAULT_AG_MULTIPLIER if comm_idx == 0 else DEFAULT_AU_MULTIPLIER
+                remote_buy = remote.get("buy_one")
+                remote_sell = remote.get("sell_one")
                 if remote_buy is not None or remote_sell is not None:
                     total_commission = (remote_buy or 0.0) + (remote_sell or 0.0)
                     comm_str = "单手来回佣金: -%.1f 元 (台账)" % total_commission
                 else:
+                    open_p = p_data.get("open_price", 12335.0)
+                    lots = p_data.get("lots", 1)
                     single_rate = p_data.get("comm_rate", 0.0090) / 100.0
-                    open_turnover = open_p * mult * lots
-                    total_commission = open_turnover * single_rate * 2.0
+                    total_commission = open_p * mult * lots * single_rate * 2.0
                     comm_str = "来回佣金扣除: -%.1f 元" % total_commission
-                net_pnl = gross_pnl - total_commission
-
-                if net_pnl >= 0:
-                    pnl_color = AR_UP
-                    pnl_str = f"净浮盈: +{net_pnl:,.1f} 元"
-                else:
-                    pnl_color = AR_DOWN
-                    pnl_str = f"净浮亏: {net_pnl:,.1f} 元"
 
             if hasattr(self, 'compact_pnl_board'):
                 html = (
@@ -5719,6 +5703,11 @@ class ClockWindow(QWidget):
                 self._pos_thread.join(timeout=T_GCP + 2)
             except Exception:
                 pass
+        # 回收常驻持仓轮询线程池（不等待在途任务，跟随进程退出）
+        try:
+            self._pos_executor.shutdown(wait=False)
+        except Exception:
+            pass
         # 等待短命兜底/落存线程收尾，避免写台账中途被进程回收
         with getattr(self, "_aux_lock", threading.Lock()):
             aux_snapshot = list(self._aux_threads.values())
@@ -6459,7 +6448,6 @@ class ClockWindow(QWidget):
         self.update_next_holiday(now)
         # 收起（停靠）态：顶部卡底部显示伦敦银现现价+较基准；展开态：保持原节假日提示
         if getattr(self, "is_docked", False):
-            _xag_price = str(self.xag_data.get("price", "--"))
             # 较上一收盘时点基准的涨跌（与行情卡片同口径）
             _xag_ref_html = ""
             try:
@@ -6489,7 +6477,6 @@ class ClockWindow(QWidget):
         _clock_mono = _black
         _t = getattr(self, "_th_text", AR_TEXT)
         _m = getattr(self, "_th_muted", AR_MUTED)
-        _a = getattr(self, "_th_accent", AR_ACCENT)
         _dock = getattr(self, "is_docked", False)
         _date_c = "#ffffff" if _dock else _t
         if _dock:
