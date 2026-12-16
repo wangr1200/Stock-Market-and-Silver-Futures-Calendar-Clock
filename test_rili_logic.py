@@ -169,6 +169,19 @@ check("非法值回退 AG0", create._normalize_ag_contract("xxx") == "AG0")
 check("空串回退 AG0", create._normalize_ag_contract("") == "AG0")
 check("主力连续 AG0 回退 AG0", create._normalize_ag_contract("AG0") == "AG0")
 
+print("== Narwhal 公布值提取 _narwhal_pub ==")
+_mock_ppi = {"values": [
+    {"measure": "core_producer_price_change_yoy", "actual": 4.9, "consensus": 5.1, "unit": "percent", "transformation": "year_over_year"},
+    {"measure": "producer_price_change_yoy", "actual": 5.7, "consensus": None, "unit": "percent", "transformation": "year_over_year"},
+    {"measure": "producer_prices_yoy", "actual": None, "consensus": 5.9, "unit": "percent", "transformation": "year_over_year"},
+]}
+_pub = create._narwhal_pub(_mock_ppi, ["producer_price_change_yoy"])
+check("PPI 年率实际值 5.7", str(_pub["actual"]) == "5.7")
+check("预期回退总体 5.9（排除核心）", str(_pub["consensus"]) == "5.9")
+check("unit percent 归一为 %", _pub["unit"] == "%")
+check("无 actual 返回 None", create._narwhal_pub({"values": [{"measure": "x", "actual": None}]}, []) is None)
+check("空 release 返回 None", create._narwhal_pub({}, []) is None)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))

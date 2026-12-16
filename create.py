@@ -315,7 +315,10 @@ def _load_macro_cal():
                 for name, ce in (d.get("events") or {}).items():
                     t = _parse_cal_iso(ce.get("time"))
                     if t:
-                        _macro_cal[name] = {"time": t, "next_time": _parse_cal_iso(ce.get("next_time"))}
+                        entry = {"time": t, "next_time": _parse_cal_iso(ce.get("next_time"))}
+                        if ce.get("pub"):
+                            entry["pub"] = ce["pub"]
+                        _macro_cal[name] = entry
         except Exception as e:
             log_error(e, "_load_macro_cal")
         return _macro_cal
@@ -325,10 +328,13 @@ def _save_macro_cal(cal):
     try:
         out = {}
         for name, ce in cal.items():
-            out[name] = {
+            row = {
                 "time": ce["time"].strftime(_CAL_ISO),
                 "next_time": ce["next_time"].strftime(_CAL_ISO) if ce.get("next_time") else None,
             }
+            if ce.get("pub"):
+                row["pub"] = ce["pub"]
+            out[name] = row
         with open(MACRO_CAL_FILE, "w", encoding="utf-8") as f:
             json.dump({"events": out, "saved_at": now_cn().strftime(_CAL_ISO)},
                       f, ensure_ascii=False, indent=1)
@@ -381,6 +387,48 @@ _NARWHAL_MATCHERS = [
     ("美国PPI数据公布", lambda x: x.get("series_id") == "usa-producer-prices"),
     ("欧洲央行利率决议", lambda x: x.get("series_id") == "emu-policy-rate-decision"),
 ]
+
+# 各事件优先取的公布值 measure（年率为主）；未列出的由兜底规则取首个有 actual 的年率项
+_PUB_MEASURE = {
+    "美国PPI数据公布": ["producer_price_change_yoy"],
+    "美国CPI数据公布": ["cpi_yoy"],
+}
+
+def _narwhal_pub(release, preferred):
+    """从 release.values 提取已公布值：优先指定 measure，否则取首个有 actual 的年率项；无 actual 返回 None。
+    consensus 若首选 measure 缺省，回退到同事件第一条有预期的年率项；percent 归一为 %。"""
+    vals = release.get("values") or []
+
+    def _norm_unit(u):
+        u = str(u or "").lower()
+        return "%" if u in ("percent", "pct", "rate", "%") else (u or "%")
+
+    hit = None
+    for m in preferred:
+        for v in vals:
+            if v.get("measure") == m and v.get("actual") is not None:
+                hit = v
+                break
+        if hit:
+            break
+    if not hit:
+        for v in vals:
+            if v.get("actual") is not None and v.get("transformation") == "year_over_year":
+                hit = v
+                break
+    if not hit:
+        return None
+    actual = hit.get("actual")
+    consensus = hit.get("consensus")
+    if consensus is None:
+        for v in vals:
+            m = str(v.get("measure") or "")
+            if ("core" in m or "ex_food" in m or "ex_food_energy" in m):
+                continue
+            if v.get("transformation") == "year_over_year" and v.get("consensus") is not None:
+                consensus = v.get("consensus")
+                break
+    return {"actual": actual, "consensus": consensus, "unit": _norm_unit(hit.get("unit"))}
 
 
 def _narwhal_key():
@@ -447,20 +495,32 @@ def _fetch_narwhal_cal():
             break
     cal = {}
     for name, matcher in _NARWHAL_MATCHERS:
-        times = []
+        rels = []
         for x in releases:
             try:
                 if matcher(x):
                     t = _utc_z_to_cn(x.get("at"))
                     if t:
-                        times.append(t)
+                        rels.append((t, x))
             except Exception:
                 continue
-        times.sort()
+        rels.sort(key=lambda kv: kv[0])
+        times = [t for t, _ in rels]
         future = [t for t in times if t > now - grace]
         if not future:
             continue
-        cal[name] = {"time": future[0], "next_time": future[1] if len(future) > 1 else None}
+        entry = {"time": future[0], "next_time": future[1] if len(future) > 1 else None}
+        # 取最近一期 release，已公布则结构化回填 actual/预期（不依赖滚动快讯）
+        latest_rel = next((x for t, x in rels if t == future[0]), None)
+        if latest_rel and str(latest_rel.get("status")) == "published":
+            pub = _narwhal_pub(latest_rel, _PUB_MEASURE.get(name, []))
+            if pub and pub.get("actual") is not None:
+                entry["pub"] = {
+                    "actual": str(pub["actual"]),
+                    "consensus": str(pub.get("consensus") or ""),
+                    "unit": pub.get("unit") or "%",
+                }
+        cal[name] = entry
     return cal or None
 
 
@@ -2717,6 +2777,29 @@ class MacroDataWorker(QThread):
             pass
         return ""
 
+    def _merge_narwhal_pub(self, results, judgments):
+        """快讯未命中的事件，用 Narwhal 已公布结构化值回填；快讯已命中的不覆盖。"""
+        try:
+            cal = _load_macro_cal()
+            for name, ce in cal.items():
+                pub = ce.get("pub")
+                if not pub or pub.get("actual") is None:
+                    continue
+                if name in results:
+                    continue
+                actual = str(pub["actual"])
+                consensus = str(pub.get("consensus") or "")
+                unit = pub.get("unit") or "%"
+                exp_str = f" (预期{consensus}{unit})" if consensus else ""
+                results[name] = f"已公布: {actual}{unit}{exp_str}"
+                if consensus:
+                    j = self.get_macro_judgment(name, actual, consensus).strip()
+                    if j:
+                        judgments[name] = j
+                        self.cached_judgments[name] = j
+        except Exception as e:
+            log_error(e, "_merge_narwhal_pub")
+
     # ---------- 东财 7x24 快讯宏观公布值解析 ----------
     _EM_RULES = [
         {
@@ -2804,6 +2887,9 @@ class MacroDataWorker(QThread):
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Referer": "https://kuaixun.eastmoney.com/"
         }
+        # 优先 Narwhal 结构化公布值；东财快讯仅作兜底补缺，已取到的值不被快讯覆盖
+        self._merge_narwhal_pub(results, judgments)
+        self.cached_judgments.update(judgments)
         try:
             items = []
             se = ""
@@ -2832,16 +2918,15 @@ class MacroDataWorker(QThread):
                         act_str = f"{actual}{unit}"
                         if consensus:
                             exp_str = f" (预期{consensus}{unit})"
-                            j = self.get_macro_judgment(rule["key"], actual, consensus).strip()
-                            if j:
-                                judgments[rule["key"]] = j
+                            if rule["key"] not in judgments:
+                                j = self.get_macro_judgment(rule["key"], actual, consensus).strip()
+                                if j:
+                                    judgments[rule["key"]] = j
                         else:
                             exp_str = ""
                         results[rule["key"]] = f"已公布: {act_str}{exp_str}"
         except Exception as e:
             log_error(e, "fetch_em_macro")
-
-        self.cached_judgments.update(judgments)
 
         now = now_cn().replace(tzinfo=None)
         events = get_dynamic_macro_events()
