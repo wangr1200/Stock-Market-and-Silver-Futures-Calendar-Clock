@@ -32,7 +32,7 @@ def play_remind_sound():
     """归档到点提示音：先播自定义语音 wav，失败则系统提示音，再不行蜂鸣；全程异步、不弹窗、不抛异常。"""
     try:
         import winsound
-        custom = os.path.join(CONFIG_DIR, "remind.wav")
+        custom = _resource_path("remind.wav")
         if os.path.exists(custom):
             winsound.PlaySound(custom, winsound.SND_FILENAME | winsound.SND_ASYNC)
             return
@@ -55,6 +55,28 @@ def _base_dir():
 CONFIG_DIR = _base_dir()
 if not os.path.exists(CONFIG_DIR) or not os.access(CONFIG_DIR, os.W_OK):
     CONFIG_DIR = os.getcwd()
+
+def _internal_dir():
+    """打包后只读资源目录（PyInstaller 6 onedir 数据落在 _internal）；源码运行返回脚本目录。"""
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(os.path.abspath(sys.executable))
+        cand = os.path.join(base, "_internal")
+        if os.path.isdir(cand):
+            return cand
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return meipass
+    return os.path.dirname(os.path.abspath(__file__))
+
+def _resource_path(name):
+    """可写目录优先，缺省时回退打包只读资源目录。"""
+    p = os.path.join(CONFIG_DIR, name)
+    if os.path.exists(p):
+        return p
+    alt = os.path.join(_internal_dir(), name)
+    if os.path.exists(alt):
+        return alt
+    return p
 
 LOG_FILE = os.path.join(CONFIG_DIR, "error.log")
 
@@ -84,7 +106,8 @@ def _load_cfg():
     """读取 config.json 返回 dict；主文件损坏则回退 config.json.bak；都不可用返回空 dict（需在 _cfg_lock 内调用）。"""
     cfg_path = os.path.join(CONFIG_DIR, "config.json")
     bak_path = cfg_path + ".bak"
-    for path in (cfg_path, bak_path):
+    tpl_path = os.path.join(_internal_dir(), "config.json")
+    for path in (cfg_path, bak_path, tpl_path):
         try:
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
@@ -466,7 +489,7 @@ def _system_proxy():
 def _gcp_settings():
     cfg = _load_cfg()
     key_rel = cfg.get("google_key_file", "gcp-key.json")
-    key_path = key_rel if os.path.isabs(key_rel) else os.path.join(CONFIG_DIR, key_rel)
+    key_path = key_rel if os.path.isabs(key_rel) else _resource_path(key_rel)
     sid = cfg.get("google_spreadsheet_id", "")
     proxy = cfg.get("google_proxy", None)
     if proxy is None:
@@ -6239,7 +6262,8 @@ class ClockWindow(QWidget):
                 def _apply_pwr():
                     try:
                         subprocess.run(["powercfg", "/change", "monitor-timeout-ac", str(pcfg_min)],
-                                       capture_output=True, timeout=10)
+                                       capture_output=True, timeout=10,
+                                       creationflags=0x08000000)  # CREATE_NO_WINDOW，后台静默不弹控制台
                     except Exception:
                         pass
                 threading.Thread(target=_apply_pwr, daemon=True).start()
