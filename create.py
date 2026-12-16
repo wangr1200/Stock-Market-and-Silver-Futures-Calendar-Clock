@@ -4694,8 +4694,16 @@ class ClockWindow(QWidget):
     def update_xau_refs(self, now):
         self._update_refs(self.xau_refs, getattr(self, "xau_live", False), getattr(self, "xau_data", {}), "xau_refs", now, "global", "XAU")
 
+    def _position_ag_contract(self):
+        """当前持仓沪银合约：取成交记录最新卖腿（卖开）合约；无记录回退当前 ag_contract。"""
+        deals = getattr(self, "remote_deals", []) or []
+        if deals:
+            cur = next((d[0] for d in deals if d[4] == "卖"), deals[0][0])
+            return _normalize_ag_contract(cur, DEFAULT_AG_CONTRACT)
+        return _normalize_ag_contract(getattr(self, "ag_contract", ""), DEFAULT_AG_CONTRACT)
+
     def update_ag_refs(self, now):
-        ag_sym = _normalize_ag_contract(getattr(self, "ag_contract", ""), DEFAULT_AG_CONTRACT)
+        ag_sym = self._position_ag_contract()
         self._update_refs(self.ag_refs, getattr(self, "ag_live", False), getattr(self, "silver_data", {}), "ag_refs", now, "futures", ag_sym)
 
     def update_au_refs(self, now):
