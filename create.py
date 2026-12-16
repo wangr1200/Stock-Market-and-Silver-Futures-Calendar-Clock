@@ -2120,7 +2120,7 @@ class SettingsDialog(QDialog):
 
 
 class BaseQuoteSource:
-    def get_quote(self, target_type: str) -> dict:
+    def get_quote(self, target_type: str, contract: str = "") -> dict:
         raise NotImplementedError
 
 
@@ -2277,7 +2277,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
 
 
 class USStockQuoteSource(BaseQuoteSource):
-    def get_quote(self, target_type: str) -> dict:
+    def get_quote(self, target_type: str, contract: str = "") -> dict:
         is_iau = ("IAU" in target_type.upper() or "黄金" in target_type)
         symbol = "IAU" if is_iau else "SLV"
         try:
@@ -2318,7 +2318,7 @@ class USStockQuoteSource(BaseQuoteSource):
 
 
 class InternationalQuoteSource(BaseQuoteSource):
-    def get_quote(self, target_type: str) -> dict:
+    def get_quote(self, target_type: str, contract: str = "") -> dict:
         is_gold = ("金" in target_type or "XAU" in target_type.upper())
         fmt = "%.2f" if is_gold else "%.3f"
         headers_sina = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
@@ -2485,7 +2485,7 @@ class CryptoQuoteSource(BaseQuoteSource):
         except Exception:
             return None
 
-    def get_quote(self, target_type: str) -> dict:
+    def get_quote(self, target_type: str, contract: str = "") -> dict:
         headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
         _proxy_url = _system_proxy()
         _proxy_dict = {"http": _proxy_url, "https": _proxy_url} if _proxy_url else None
@@ -4695,7 +4695,8 @@ class ClockWindow(QWidget):
         self._update_refs(self.xau_refs, getattr(self, "xau_live", False), getattr(self, "xau_data", {}), "xau_refs", now, "global", "XAU")
 
     def update_ag_refs(self, now):
-        self._update_refs(self.ag_refs, getattr(self, "ag_live", False), getattr(self, "silver_data", {}), "ag_refs", now, "futures", DEFAULT_AG_CONTRACT)
+        ag_sym = _normalize_ag_contract(getattr(self, "ag_contract", ""), DEFAULT_AG_CONTRACT)
+        self._update_refs(self.ag_refs, getattr(self, "ag_live", False), getattr(self, "silver_data", {}), "ag_refs", now, "futures", ag_sym)
 
     def update_au_refs(self, now):
         self._update_refs(self.au_refs, getattr(self, "au_live", False), getattr(self, "gold_data", {}), "au_refs", now, "futures", "AU0")
