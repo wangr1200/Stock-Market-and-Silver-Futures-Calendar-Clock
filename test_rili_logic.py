@@ -53,31 +53,47 @@ check("7月夏令时内", create._is_eu_dst(dt(2024, 7, 15, 12)) is True)
 check("10月边界后出夏", create._is_eu_dst(dt(2024, 10, 27, 11)) is False)
 check("12月非夏令时", create._is_eu_dst(dt(2024, 12, 10, 12)) is False)
 
-print("== 对冲T小结 _t_offset_groups ==")
-def _deal(date, session, direction, oc, lots, fee, pnl):
-    return ("ag2702", date, session, "10:00:00", direction, oc, "10000",
-            str(lots), ("%.2f" % fee), ("%.2f" % pnl))
+print("== 对冲T小结 _t_offset_groups（FIFO 配对价差自算） ==")
+def _deal(date, session, direction, oc, price, lots, fee, pnl="0", moment="10:00:00", contract="ag2704"):
+    return (contract, date, session, moment, direction, oc, str(price),
+            str(lots), ("%.2f" % create.safe_float(fee)), ("%.2f" % create.safe_float(pnl)))
 
-# 夜盘对冲：2 卖开 对 2 买平（平今+平昨都算买）
-deals_t = [
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, -660),
-    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 630),
-    # 日盘不对冲：3 卖开 对 2 买平，应排除
-    _deal("20261215", "日盘", "卖", "开", 1, 11.40, 0),
-    _deal("20261215", "日盘", "卖", "开", 1, 11.39, 0),
-    _deal("20261215", "日盘", "卖", "开", 1, 11.39, 0),
-    _deal("20261215", "日盘", "买", "平今", 1, 11.37, -525),
-    _deal("20261215", "日盘", "买", "平今", 1, 11.37, 495),
+# 场景A 做空 T：卖开 10100 → 买平今 10090，差价 10×15=150；平昨与隔夜平今剔除
+deals_short = [
+    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
+    _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
+    # 平昨：历史底仓了结，剔除
+    _deal("20261216", "日盘", "买", "平昨", 10000, 1, 11.36, 9999, moment="10:30:00"),
+    # 隔夜平今：早于当日卖开、队列空，剔除
+    _deal("20261216", "日盘", "买", "平今", 10050, 1, 11.36, 8888, moment="09:00:00"),
 ]
-tg = create._t_offset_groups(deals_t)
-check("仅对冲夜盘组入选", len(tg) == 1 and tg[0]["session"] == "夜盘")
-check("卖开/买平各2手", tg and tg[0]["sell_lots"] == 2 and tg[0]["buy_lots"] == 2)
-check("平仓盈亏 -30.00", tg and abs(tg[0]["pnl"] - (-30.0)) < 1e-6)
-check("双边手续费 46.40", tg and abs(tg[0]["fee"] - 46.40) < 1e-6)
-check("净赚 -76.40", tg and abs(tg[0]["net"] - (-76.40)) < 1e-6)
+tg = create._t_offset_groups(deals_short)
+check("仅1个时段组入选", len(tg) == 1 and tg[0]["session"] == "日盘")
+check("做空配对1手", tg and tg[0]["sell_lots"] == 1 and tg[0]["buy_lots"] == 0)
+check("T盈亏=价差10×15=150", tg and abs(tg[0]["pnl"] - 150.0) < 1e-6)
+check("双边费=2.29+2.30=4.59", tg and abs(tg[0]["fee"] - 4.59) < 1e-6)
+check("净赚=145.41", tg and abs(tg[0]["net"] - 145.41) < 1e-6)
 check("无成交返回空", create._t_offset_groups([]) == [])
+
+# 场景B 做多 T：买开 10000 → 卖平今 10015，差价 15×15=225
+deals_long = [
+    _deal("20261216", "日盘", "买", "开", 10000, 1, 2.29, moment="13:00:00"),
+    _deal("20261216", "日盘", "卖", "平今", 10015, 1, 2.30, moment="13:30:00"),
+]
+tgl = create._t_offset_groups(deals_long)
+check("做多配对1手", tgl and tgl[0]["buy_lots"] == 1)
+check("做多T盈亏=15×15=225", tgl and abs(tgl[0]["pnl"] - 225.0) < 1e-6)
+
+# 场景C FIFO：先开先平，两卖开配两买平
+deals_fifo = [
+    _deal("20261216", "日盘", "卖", "开", 10200, 1, 2.29, moment="09:00:00"),
+    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:10:00"),
+    _deal("20261216", "日盘", "买", "平今", 10150, 1, 2.30, moment="09:20:00"),
+    _deal("20261216", "日盘", "买", "平今", 10050, 1, 2.30, moment="09:30:00"),
+]
+tgf = create._t_offset_groups(deals_fifo)
+check("FIFO 配对2手", tgf and tgf[0]["sell_lots"] == 2)
+check("FIFO 盈亏=(50+50)×15=1500", tgf and abs(tgf[0]["pnl"] - 1500.0) < 1e-6)
 
 print("== 期货交易日归并 _trade_date ==")
 check("夜盘归次一交易日", create._trade_date("20261215", "夜盘") == "20261216")
@@ -86,14 +102,10 @@ check("周五夜盘顺延到下周一", create._trade_date("20261218", "夜盘")
 check("周四夜盘归次日周五", create._trade_date("20261217", "夜盘") == "20261218")
 
 deals_td = [
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, 100),
-    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 50),
-    _deal("20261216", "日盘", "卖", "开", 1, 11.40, 0),
-    _deal("20261216", "日盘", "卖", "开", 1, 11.39, 0),
-    _deal("20261216", "日盘", "买", "平今", 1, 11.37, 200),
-    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -80),
+    _deal("20261215", "夜盘", "卖", "开", 10100, 1, 2.29, moment="21:00:00"),
+    _deal("20261215", "夜盘", "买", "平今", 10090, 1, 2.30, moment="21:30:00"),
+    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
+    _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
 ]
 tg2 = create._t_offset_groups(deals_td)
 latest2 = max(g["trade_date"] for g in tg2)
@@ -104,25 +116,21 @@ check("两组都归 20261216", all(g["trade_date"] == "20261216" for g in tg2f))
 
 print("== 交易日合并总盈亏 _trade_day_totals ==")
 deals_tot = [
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "卖", "开", 1, 11.62, 0),
-    _deal("20261215", "夜盘", "买", "平今", 1, 11.61, 100),
-    _deal("20261215", "夜盘", "买", "平昨", 1, 11.55, 50),
-    _deal("20261216", "日盘", "卖", "开", 1, 11.40, 0),
-    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -120),
-    _deal("20261216", "日盘", "买", "平今", 1, 11.37, -80),
+    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
+    _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
+    _deal("20261216", "日盘", "卖", "开", 10200, 1, 2.29, moment="10:30:00"),
+    _deal("20261216", "日盘", "买", "平今", 10180, 1, 2.30, moment="11:00:00"),
 ]
 tot = create._trade_day_totals(deals_tot)
 t16 = tot["20261216"]
-check("合并平仓盈亏 -50.00", abs(t16["pnl"] - (-50.0)) < 1e-6)
-check("合并双边费 80.54", abs(t16["fee"] - 80.54) < 1e-6)
-check("合并净赚 -130.54", abs(t16["net"] - (-130.54)) < 1e-6)
-check("合并不限对等: 卖3买4", t16["sell_lots"] == 3 and t16["buy_lots"] == 4)
+check("合并T盈亏=150+300=450", abs(t16["pnl"] - 450.0) < 1e-6)
+check("合并双边费=4×约2.30", abs(t16["fee"] - (2.29 * 2 + 2.30 * 2)) < 1e-6)
+check("合并净赚=450-双边费", abs(t16["net"] - (450.0 - t16["fee"])) < 1e-6)
+check("合并配对卖回2手", t16["sell_lots"] == 2 and t16["buy_lots"] == 0)
 
 print("== 持仓表成交腿数 _session_lots ==")
 sl = create._session_lots(deals_tot)
-check("夜盘归次一交易日 卖2买2", sl.get(("20261216", "夜盘")) == (2, 2))
-check("日盘 卖1买2", sl.get(("20261216", "日盘")) == (1, 2))
+check("日盘 卖开2 买平2", sl.get(("20261216", "日盘")) == (2, 2))
 check("空成交返回空", create._session_lots([]) == {})
 
 print("== 成交排序键 _deal_time_key ==")

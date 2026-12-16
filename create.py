@@ -469,25 +469,25 @@ def _fetch_narwhal_cal():
                "User-Agent": "Mozilla/5.0"}
     proxy = _system_proxy()
     proxies_list = (None, {"http": proxy, "https": proxy}) if proxy else (None,)
-    releases, cursor, chosen_px = [], None, "first"
+    releases, cursor = [], None
     for _ in range(6):  # 翻页上限，防异常死循环
         params = {"countries": "USA,EMU", "start_date": start, "end_date": end, "limit": 100}
         if cursor:
             params["cursor"] = cursor
         data, ok = None, False
-        px_order = (chosen_px,) if chosen_px != "first" else proxies_list
-        for px in px_order:
+        for px in proxies_list:  # 每页都直连+代理双试，不锁定单通道
             try:
                 resp = http().get(NARWHAL_API_URL, headers=headers, params=params,
                                   proxies=px, timeout=T_CAL)
                 if resp.status_code == 200:
                     data = resp.json()
-                    chosen_px = px
                     ok = True
                     break
             except Exception:
                 continue
         if not ok:
+            if releases:
+                break  # 后续页失败：保留已取到的前几页，不整体判失败
             return None
         releases.extend(data.get("releases") or [])
         cursor = data.get("next_cursor")
@@ -525,15 +525,18 @@ def _fetch_narwhal_cal():
 
 
 def refresh_macro_calendar():
-    """刷新宏观日历：Narwhal 主源，失败回退 GoBull .ics；都失败保留旧缓存。返回是否成功。"""
+    """刷新宏观日历：Narwhal 主源，失败回退 GoBull .ics；都失败保留旧缓存。
+    返回 (是否成功, 是否主源 Narwhal 命中)。仅兜底成功时主源稍后重试。"""
     global _macro_cal
-    cal = None
+    cal, narwhal_ok = None, False
     try:
         cal = _fetch_narwhal_cal()
     except Exception as e:
         log_error(e, "refresh_macro_calendar narwhal")
         cal = None
-    if not cal:
+    if cal:
+        narwhal_ok = True
+    else:
         try:
             resp = http().get(MACRO_ICS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=T_CAL)
             if resp.status_code == 200:
@@ -542,11 +545,11 @@ def refresh_macro_calendar():
             log_error(e, "refresh_macro_calendar ics")
             cal = None
     if not cal:
-        return False
+        return False, False
     with _macro_cal_lock:
         _macro_cal = cal
     _save_macro_cal(cal)
-    return True
+    return True, narwhal_ok
 
 def _system_proxy():
     """读取 Windows 系统代理；读不到兜底 7897。"""
@@ -964,76 +967,122 @@ def _trade_date(date, session):
         return date
 
 
+def _contract_multiplier(contract):
+    """按合约判乘数：沪金 AU=1000 克/手，其余按沪银 AG=15 千克/手。"""
+    return DEFAULT_AU_MULTIPLIER if "AU" in str(contract or "").strip().upper() else DEFAULT_AG_MULTIPLIER
+
+
+def _consume_t(g, open_queue, close_leg, side):
+    """FIFO 用平仓腿消费对应方向开仓队列，价差×乘数×配对手数累加到组盈亏。
+
+    side=short：卖开→买平今，差价=卖开价−买平价；side=long：买开→卖平今，差价=卖平价−买开价。
+    队列已空（隔夜/底仓了结）则不配对、不计费。
+    """
+    close_remain = close_leg["lots"]
+    open_fee = 0.0
+    while open_queue and close_remain > 1e-9:
+        head = open_queue[0]
+        m = min(head["lots"], close_remain)
+        if side == "short":
+            diff = head["price"] - close_leg["price"]
+        else:
+            diff = close_leg["price"] - head["price"]
+        g["pnl"] += diff * head["mult"] * m
+        head["lots"] -= m
+        close_remain -= m
+        if close_leg["lots"] > 0:
+            open_fee += head["fee"] * (m / close_leg["lots"])
+        else:
+            open_fee += head["fee"]
+        if head["lots"] <= 1e-9:
+            open_queue.pop(0)
+        if side == "short":
+            g["paired_sell"] += m
+        else:
+            g["paired_buy"] += m
+    paired = close_leg["lots"] - close_remain
+    if paired > 1e-9:
+        g["fee"] += open_fee + close_leg["fee"]
+
+
 def _t_offset_groups(deals):
-    """按 (期货交易日, 时段) 分组成交，统计对冲 T 小结。
+    """按 (期货交易日, 时段) FIFO 配对做 T 腿，自算价差盈亏（不读台账平仓盈亏字段）。
 
     deals 元组: (合约, 日期, 时段, 时刻, 买卖, 开平, 价, 手数, 手续费, 平仓盈亏)。
-    买腿含平今/平昨（平就是买）；卖腿只算卖开。夜盘/日盘各自独立判断
-    卖开手数 == 买平手数 > 0（该时段底仓不变、纯对冲）。返回 dict 列表，
-    按交易日、日盘在前夜盘在后排序。
+    做空 T：卖开 → 买平今；做多 T：买开 → 卖平今。平昨腿（历史底仓了结）剔除；
+    平仓时对应方向开仓队列已空（隔夜/底仓了结）的腿也剔除，不计当日 T。
+    仅配对成功（配对手数>0）的时段入选，按交易日、日盘在前夜盘在后排序。
     """
     groups = {}
     for d in deals:
         try:
+            contract = str(d[0]).strip()
             date = str(d[1]).strip()
             session = str(d[2]).strip() or "未知"
             trade = _trade_date(date, session)
             direction = str(d[4]).strip()
             oc = str(d[5]).strip()
+            price = safe_float(d[6])
             lots = safe_float(d[7])
             fee = safe_float(d[8])
-            pnl = safe_float(d[9])
         except Exception:
             continue
-        if direction not in ("买", "卖"):
+        if direction not in ("买", "卖") or lots <= 0 or price <= 0:
             continue
-        g = groups.setdefault((trade, session), {"sell_lots": 0.0, "buy_lots": 0.0,
-                                                 "sell_fee": 0.0, "buy_fee": 0.0, "pnl": 0.0})
-        if direction == "卖" and oc == "开":
-            g["sell_lots"] += lots
-            g["sell_fee"] += fee
-        elif direction == "买" and oc in ("平今", "平昨"):
-            g["buy_lots"] += lots
-            g["buy_fee"] += fee
-            g["pnl"] += pnl
+        g = groups.setdefault((trade, session), {"legs": [], "short_open": [], "long_open": [],
+                                                 "pnl": 0.0, "fee": 0.0,
+                                                 "paired_sell": 0.0, "paired_buy": 0.0})
+        g["legs"].append({"contract": contract, "direction": direction, "oc": oc,
+                          "moment": str(d[3]).strip(), "price": price, "lots": lots,
+                          "fee": fee, "mult": _contract_multiplier(contract)})
     out = []
     for (trade, session), g in groups.items():
-        if g["sell_lots"] > 0 and g["sell_lots"] == g["buy_lots"]:
-            fee = g["sell_fee"] + g["buy_fee"]
-            out.append({"trade_date": trade, "date": trade, "session": session,
-                        "sell_lots": int(g["sell_lots"]), "buy_lots": int(g["buy_lots"]),
-                        "pnl": g["pnl"], "fee": fee, "net": g["pnl"] - fee})
+        # 台账可能倒序存储，组内必须按成交时刻排序后再 FIFO 配对
+        def _leg_key(leg):
+            try:
+                hh, mm, ss = leg["moment"].split(":")
+                hh = int(hh)
+                if session == "夜盘" and hh < 3:
+                    hh += 24
+                return (hh, int(mm), int(ss))
+            except Exception:
+                return (99, 99, 99)
+        g["legs"].sort(key=_leg_key)
+        for leg in g["legs"]:
+            direction, oc = leg["direction"], leg["oc"]
+            if direction == "卖" and oc == "开":
+                g["short_open"].append(leg)
+            elif direction == "买" and oc == "开":
+                g["long_open"].append(leg)
+            elif oc == "平昨":
+                continue  # 历史底仓了结，不计当日 T
+            elif direction == "买" and oc == "平今":
+                _consume_t(g, g["short_open"], leg, "short")
+            elif direction == "卖" and oc == "平今":
+                _consume_t(g, g["long_open"], leg, "long")
+        paired = g["paired_sell"] + g["paired_buy"]
+        if paired <= 0:
+            continue
+        out.append({"trade_date": trade, "date": trade, "session": session,
+                    "sell_lots": int(g["paired_sell"]), "buy_lots": int(g["paired_buy"]),
+                    "pnl": g["pnl"], "fee": g["fee"], "net": g["pnl"] - g["fee"]})
     out.sort(key=lambda x: (x["trade_date"], 0 if x["session"] == "日盘" else 1))
     return out
 
 
 def _trade_day_totals(deals):
-    """按期货交易日汇总全部成交（不对冲对等不设门槛）：平仓盈亏取买平腿合计，
-    手续费为全部成交双边费，净赚 = 平仓盈亏 − 手续费。返回 {trade_date: dict}。"""
+    """按期货交易日汇总当日做 T 盈亏：取各时段 FIFO 配对组汇总（对等 T），
+    平昨/隔夜底仓了结不计入。返回 {trade_date: dict}，net = pnl − 双边费。"""
     tot = {}
-    for d in deals:
-        try:
-            date = str(d[1]).strip()
-            session = str(d[2]).strip() or "未知"
-            trade = _trade_date(date, session)
-            direction = str(d[4]).strip()
-            oc = str(d[5]).strip()
-            lots = safe_float(d[7])
-            fee = safe_float(d[8])
-            pnl = safe_float(d[9])
-        except Exception:
-            continue
-        if direction not in ("买", "卖"):
-            continue
-        g = tot.setdefault(trade, {"sell_lots": 0.0, "buy_lots": 0.0, "fee": 0.0, "pnl": 0.0})
-        g["fee"] += fee
-        if direction == "卖" and oc == "开":
-            g["sell_lots"] += lots
-        elif direction == "买" and oc in ("平今", "平昨"):
-            g["buy_lots"] += lots
-            g["pnl"] += pnl
-    for g in tot.values():
-        g["net"] = g["pnl"] - g["fee"]
+    for g in _t_offset_groups(deals):
+        t = tot.setdefault(g["trade_date"], {"sell_lots": 0.0, "buy_lots": 0.0,
+                                             "fee": 0.0, "pnl": 0.0})
+        t["pnl"] += g["pnl"]
+        t["fee"] += g["fee"]
+        t["sell_lots"] += g["sell_lots"]
+        t["buy_lots"] += g["buy_lots"]
+    for t in tot.values():
+        t["net"] = t["pnl"] - t["fee"]
     return tot
 
 
@@ -2741,6 +2790,7 @@ class MacroDataWorker(QThread):
         self._stop_evt = threading.Event()
         self.cached_results, self.cached_judgments = _load_macro_cache()
         self._cal_refreshed = False
+        self._cal_retry_at = 0.0
 
     def stop(self):
         self._stop_evt.set()
@@ -2949,8 +2999,13 @@ class MacroDataWorker(QThread):
     def run(self):
         while not self._stop_evt.is_set():
             try:
-                if not self._cal_refreshed and refresh_macro_calendar():
-                    self._cal_refreshed = True
+                if not self._cal_refreshed and time.monotonic() >= self._cal_retry_at:
+                    ok, narwhal_ok = refresh_macro_calendar()
+                    if ok and narwhal_ok:
+                        self._cal_refreshed = True
+                    else:
+                        # 主源未命中（失败或仅 ics 兜底）：5 分钟后重试 Narwhal
+                        self._cal_retry_at = time.monotonic() + 300
                 now = now_cn().replace(tzinfo=None)
                 events = get_dynamic_macro_events()
                 near_release = False
@@ -5251,7 +5306,7 @@ class ClockWindow(QWidget):
                         brief_lines.append(
                             '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
                             '<span style="color:%s;">%s</span>　<span style="color:%s;">%s</span>　'
-                            '平仓盈亏 <span style="color:%s;">%s</span>　'
+                            'T盈亏 <span style="color:%s;">%s</span>　'
                             '净赚 <span style="color:%s;">%s</span></div>'
                             % (_t, icon_c, icon, _m, g["session"], pnl_c, pnl_txt, net_c, net_txt))
                     t = totals[latest_trade]
@@ -5262,7 +5317,7 @@ class ClockWindow(QWidget):
                     brief_lines.append(
                         '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
                         '<span style="color:%s;">●</span>　<span style="color:%s;">合并</span>　'
-                        '今日总盈亏 <span style="color:%s;">%s</span>　'
+                        'T合计 <span style="color:%s;">%s</span>　'
                         '净赚 <span style="color:%s;">%s</span></div>'
                         % (_t, AR_ACCENT, _m, pnl_c, pnl_txt, net_c, net_txt))
                 self.summary_t_brief.setText("".join(brief_lines))
