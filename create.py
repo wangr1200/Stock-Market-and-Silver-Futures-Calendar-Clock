@@ -527,7 +527,7 @@ def _fetch_narwhal_cal():
 def refresh_macro_calendar():
     """刷新宏观日历：Narwhal 主源，失败回退 GoBull .ics；都失败保留旧缓存。
     返回 (是否成功, 是否主源 Narwhal 命中)。仅兜底成功时主源稍后重试。"""
-    global _macro_cal
+    global _macro_cal, _macro_events_cache
     cal, narwhal_ok = None, False
     try:
         cal = _fetch_narwhal_cal()
@@ -546,9 +546,18 @@ def refresh_macro_calendar():
             cal = None
     if not cal:
         return False, False
+    # 合并覆盖：兜底（ics 仅 4 个美国事件）缺失的事件保留主源已有条目，
+    # 避免整体清空后 ADP/ECB 回退本地错误推算；兜底条目不抹主源已回填的 pub。
     with _macro_cal_lock:
-        _macro_cal = cal
-    _save_macro_cal(cal)
+        merged = dict(_macro_cal or {})
+        for name, entry in cal.items():
+            if name in merged and entry.get("pub") is None and merged[name].get("pub"):
+                entry = dict(entry)
+                entry["pub"] = merged[name]["pub"]
+            merged[name] = entry
+        _macro_cal = merged
+    _macro_events_cache = {"ts": 0.0, "events": None}
+    _save_macro_cal(merged)
     return True, narwhal_ok
 
 def _system_proxy():
