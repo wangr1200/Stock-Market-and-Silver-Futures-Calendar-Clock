@@ -160,6 +160,13 @@ DEFAULT_AU_PRICE = 852.50
 DEFAULT_AG_MULTIPLIER = 15.0
 DEFAULT_AU_MULTIPLIER = 1000.0
 
+def _normalize_ag_contract(raw, default=DEFAULT_AG_CONTRACT):
+    """归一化沪银合约：ag2704/AG2704 -> AG2704；非法值或主力连续 AG0 之外的脏值回退默认。"""
+    c = str(raw or "").strip().upper()
+    if re.match(r"^AG\d{4}$", c):
+        return c
+    return default
+
 def log_error(err, context_msg=""):
     try:
         _rili_logger.error(
@@ -1849,10 +1856,12 @@ class TradeLedgerDialog(QDialog):
             self.card_value_labels[2].setText(pnl_txt)
             self.card_value_labels[2].setStyleSheet("color:%s;font-size:20px;font-weight:bold;border:none;background:transparent;" % ("#ef4444" if pnl >= 0 else "#22c55e"))
             self.card_value_labels[3].setText(str(fund.get("risk") or "--") if fund else "--")
+        _cur_ag = _normalize_ag_contract(getattr(self, "ag_contract", ""))
+        ag_tag = "主力" if _cur_ag == DEFAULT_AG_CONTRACT else ("ag" + _cur_ag[2:].lower())
         if buy == 0:
-            self.pos_title.setText("当前持仓（ag2702 · %d手空单）" % sell if sell else "当前持仓（ag2702 · 空仓）")
+            self.pos_title.setText("当前持仓（%s · %d手空单）" % (ag_tag, sell) if sell else "当前持仓（%s · 空仓）" % ag_tag)
         else:
-            self.pos_title.setText("当前持仓（ag2702 · 空%d手 / 多%d手）" % (sell, buy))
+            self.pos_title.setText("当前持仓（%s · 空%d手 / 多%d手）" % (ag_tag, sell, buy))
         self.pos_summary.setText("合计持仓 %d 手　|　空单 %d 手　|　多单 %d 手　|　盯市盈亏合计 %s" % (tot, sell, buy, ("%+.2f" % pnl)))
         history = remote.get("history") or []
         try:
@@ -2116,10 +2125,10 @@ class BaseQuoteSource:
 
 
 class DomesticCommodityQuoteSource(BaseQuoteSource):
-    def _parse_sina_nf(self, prefix_up):
-        """解析新浪 nf_AU0/nf_AG0 单条行情；命中返回字段 dict，未命中返回 None。"""
+    def _parse_sina_nf(self, contract):
+        """解析新浪 nf_AU0/nf_AG2704 等单条行情；命中返回字段 dict，未命中返回 None。"""
         try:
-            text = sina_text(["nf_%s0" % prefix_up], T_SINA)
+            text = sina_text(["nf_%s" % contract], T_SINA)
             if not text:
                 return None
             for line in text.split(';'):
@@ -2155,7 +2164,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                     prev_settle = latest
                 change = latest - prev_settle
                 chg_pct_val = (change / prev_settle * 100.0) if prev_settle > 0 else 0.0
-                contract_name = str(vals[12]) if vals[12] else (prefix_up + '0')
+                contract_name = contract
                 return {
                     'latest': latest, 'high': high_val, 'low': low_val,
                     'change': change, 'chg_pct': chg_pct_val, 'contract': contract_name
@@ -2164,22 +2173,49 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
             log_error(e, "get_quote")
         return None
 
-    def get_quote(self, target_type: str) -> dict:
+    def _em_pre_settle(self, contract):
+        """东财取昨结算 f60；期货报价为原始价，不做倍率换算。取不到返回 0.0。"""
+        try:
+            url_em = 'https://push2.eastmoney.com/api/qt/stock/get?secid=113.%s&fields=f60' % contract
+            proxy_url = _system_proxy()
+            proxies_list = [{"http": proxy_url, "https": proxy_url}] if proxy_url else []
+            proxies_list.append(None)
+            for p_cfg in proxies_list:
+                try:
+                    resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, proxies=p_cfg, timeout=T_EM_FALLBACK)
+                    if resp.status_code == 200:
+                        edata = (resp.json() or {}).get('data')
+                        if edata:
+                            return safe_float(edata.get('f60', 0), 0.0)
+                except Exception:
+                    continue
+        except Exception as e:
+            log_error(e, "_em_pre_settle")
+        return 0.0
+
+    def get_quote(self, target_type: str, contract: str = "") -> dict:
         is_gold = ('金' in target_type or 'AU' in target_type.upper())
         prefix = 'au' if is_gold else 'ag'
         PREFIX_UP = 'AU' if is_gold else 'AG'
-        latest, change, chg_pct_val, volume, open_interest, contract_name = 0.0, 0.0, 0.0, '467827', '254876', (PREFIX_UP + '0')
+        contract = DEFAULT_AU_CONTRACT if is_gold else _normalize_ag_contract(contract, DEFAULT_AG_CONTRACT)
+        latest, change, chg_pct_val, volume, open_interest, contract_name = 0.0, 0.0, 0.0, '467827', '254876', contract
         high_val, low_val = 0.0, 0.0
-        
+
         # 沪金、沪银都先走新浪（同一轮多个线程会合并成一次 HTTP），取不到再退回东财
-        q = self._parse_sina_nf(PREFIX_UP)
+        q = self._parse_sina_nf(contract)
         if q:
             latest, high_val, low_val = q['latest'], q['high'], q['low']
             change, chg_pct_val, contract_name = q['change'], q['chg_pct'], q['contract']
+            # 非主力合约新浪昨结字段可能回填最新价，涨跌≈0 时用东财 f60 昨结算校正
+            if latest > 0 and not is_gold and abs(change) < latest * 0.001:
+                settle_em = self._em_pre_settle(contract)
+                if settle_em > 100:
+                    change = latest - settle_em
+                    chg_pct_val = (change / settle_em * 100.0) if settle_em > 0 else 0.0
 
         if latest <= 0:
             try:
-                for secid in ['113.%s0' % PREFIX_UP, '113.%s0' % prefix, '113.%s9999' % PREFIX_UP, '113.%s9999' % prefix]:
+                for secid in ['113.%s' % contract, '113.%s' % contract.lower(), '113.%s9999' % PREFIX_UP, '113.%s9999' % prefix]:
                     url_em = 'https://push2.eastmoney.com/api/qt/stock/get?secid=%s&fields=f43,f44,f45,f46,f47,f48,f60,f169,f170' % secid
                     resp = http().get(url_em, headers={'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0'}, timeout=T_EM_FALLBACK)
                     if resp.status_code == 200:
@@ -2216,7 +2252,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
 
         if latest <= 0 and not is_gold:
             # 东财仍失败时，新浪再兜底一次
-            q2 = self._parse_sina_nf(PREFIX_UP)
+            q2 = self._parse_sina_nf(contract)
             if q2:
                 latest, high_val, low_val = q2['latest'], q2['high'], q2['low']
                 change, chg_pct_val, contract_name = q2['change'], q2['chg_pct'], q2['contract']
@@ -2540,10 +2576,11 @@ class ClickableLabel(QLabel):
 class CommodityQuoteWorker(QThread):
     data_fetched = pyqtSignal(dict)
 
-    def __init__(self, target_type="沪银", data_source="多源实时聚合"):
+    def __init__(self, target_type="沪银", data_source="多源实时聚合", contract_getter=None):
         super().__init__()
         self.target_type = target_type
         self.data_source = data_source
+        self.contract_getter = contract_getter
         self._stop_evt = threading.Event()
 
     def stop(self):
@@ -2565,7 +2602,13 @@ class CommodityQuoteWorker(QThread):
                     source = InternationalQuoteSource()
                 else:
                     source = DomesticCommodityQuoteSource()
-                info = source.get_quote(self.target_type)
+                live_contract = ""
+                if self.contract_getter is not None:
+                    try:
+                        live_contract = self.contract_getter() or ""
+                    except Exception:
+                        live_contract = ""
+                info = source.get_quote(self.target_type, live_contract)
                 if info and safe_float(info.get("price", "0")) > 0:
                     last_valid_info = info
                     self.data_fetched.emit(info)
@@ -2988,8 +3031,8 @@ class IntradayWorker(QThread):
 
         secid_candidates = []
         if self.symbol_key == "AG":
-            c = self.contract_code.upper() if self.contract_code else "AG0"
-            secid_candidates = [f"113.{c}", "113.AG0", "113.ag0", "113.AG9999"]
+            c = self.contract_code.upper() if self.contract_code else DEFAULT_AG_CONTRACT
+            secid_candidates = [f"113.{c}", f"113.{DEFAULT_AG_CONTRACT}", f"113.{DEFAULT_AG_CONTRACT.lower()}", "113.AG9999"]
         elif self.symbol_key == "AU":
             c = self.contract_code.upper() if self.contract_code else "AU0"
             secid_candidates = [f"113.{c}", "113.AU0", "113.au0", "113.AU9999"]
@@ -3871,11 +3914,11 @@ class ClockWindow(QWidget):
         self.macro_judgments = {}
         self.macro_expanded = False
 
-        self.ag_contract = "AG0"
-        self.au_contract = "AU0"
+        self.ag_contract = DEFAULT_AG_CONTRACT
+        self.au_contract = DEFAULT_AU_CONTRACT
         
         self.silver_data = {
-            "contract": "AG0",
+            "contract": DEFAULT_AG_CONTRACT,
             "price": "12341.0",
             "high": "12380.0",
             "low": "12290.0",
@@ -4221,7 +4264,7 @@ class ClockWindow(QWidget):
     def init_workers(self):
         # (属性前缀, 构造器, 构造参数, 信号名, 回调方法名)
         quote_specs = [
-            ("ag", CommodityQuoteWorker, ("沪银", "多源实时聚合"), "data_fetched", "on_silver_data_updated"),
+            ("ag", CommodityQuoteWorker, ("沪银", "多源实时聚合", lambda: getattr(self, "ag_contract", "")), "data_fetched", "on_silver_data_updated"),
             ("au", CommodityQuoteWorker, ("沪金", "多源实时聚合"), "data_fetched", "on_gold_data_updated"),
             ("xau", CommodityQuoteWorker, ("伦敦金", "国际实时聚合"), "data_fetched", "on_xau_data_updated"),
             ("xag", CommodityQuoteWorker, ("伦敦银现", "国际实时聚合"), "data_fetched", "on_xag_data_updated"),
@@ -4298,6 +4341,10 @@ class ClockWindow(QWidget):
                         deals = f_deals.result()
                         with self._pos_lock:
                             self.remote_deals = deals
+                            if deals:
+                                # 跟随当前持仓合约：优先最近一笔卖腿（卖开）合约，否则最新一笔合约
+                                cur = next((d[0] for d in deals if d[4] == "卖"), deals[0][0])
+                                self.ag_contract = _normalize_ag_contract(cur)
                     except Exception as e:
                         log_error(e, "DealsPoll")
                     try:
@@ -4384,7 +4431,7 @@ class ClockWindow(QWidget):
             log_error(e, "_schedule_ref_fallback")
 
     _REF_ATTR = {"xag_refs": "xag_refs", "xau_refs": "xau_refs", "ag_refs": "ag_refs", "au_refs": "au_refs", "btc_refs": "btc_refs"}
-    _REF_NAME = {"ag_refs": "沪银主力(AG0)", "au_refs": "沪金主力(AU0)", "xau_refs": "伦敦金(XAUUSD)", "xag_refs": "伦敦银现(AGUSDO)", "btc_refs": "比特币(BTCUSD)"}
+    _REF_NAME = {"ag_refs": "沪银", "au_refs": "沪金主力(AU0)", "xau_refs": "伦敦金(XAUUSD)", "xag_refs": "伦敦银现(AGUSDO)", "btc_refs": "比特币(BTCUSD)"}
 
     def _schedule_ref_fallback(self, refs, cfg_key, kind, symbol, slot, day, now):
         """兜底补抓：冷却 30 秒，独立线程拉新浪分钟线，取该 slot 收盘价回写。"""
@@ -4648,7 +4695,7 @@ class ClockWindow(QWidget):
         self._update_refs(self.xau_refs, getattr(self, "xau_live", False), getattr(self, "xau_data", {}), "xau_refs", now, "global", "XAU")
 
     def update_ag_refs(self, now):
-        self._update_refs(self.ag_refs, getattr(self, "ag_live", False), getattr(self, "silver_data", {}), "ag_refs", now, "futures", "AG0")
+        self._update_refs(self.ag_refs, getattr(self, "ag_live", False), getattr(self, "silver_data", {}), "ag_refs", now, "futures", DEFAULT_AG_CONTRACT)
 
     def update_au_refs(self, now):
         self._update_refs(self.au_refs, getattr(self, "au_live", False), getattr(self, "gold_data", {}), "au_refs", now, "futures", "AU0")
@@ -5117,10 +5164,6 @@ class ClockWindow(QWidget):
 
             is_empty = p_data.get("is_empty", False)
 
-            _black = (self.current_bg_color or "").lower() == "#0b0b0d"
-            _price_c = "#f2f2f3" if _black else AR_ACCENT
-            curr_price_str = '当前%s实时价: <span style="color: %s; font-size: 23px; font-weight: 900;">%.1f</span>' % (comm_type, _price_c, curr_p)
-
             if is_empty:
                 pnl_color = AR_MUTED
                 pnl_str = "持仓状态: 空仓观望"
@@ -5152,10 +5195,9 @@ class ClockWindow(QWidget):
             if hasattr(self, 'compact_pnl_board'):
                 html = (
                     '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; margin: 0px; padding: 2px 0px; border-collapse: collapse; line-height: 1.25;">'
-                    '<tr><td align="center" style="font-size: 16px; font-weight: bold; color: %s; padding: 2px 0px 3px 0px; border: none;">%s</td></tr>'
                     '<tr><td align="center" style="font-size: 11px; font-weight: bold; color: %s; padding: 3px 0px 1px 0px; border-top: 1px dashed %s;">%s</td></tr>'
                     '</table>'
-                ) % (_t, curr_price_str, _m, _dash, comm_str)
+                ) % (_m, _dash, comm_str)
                 self.compact_pnl_board.setStyleSheet("background: transparent; border: none; padding: 0px; margin: 0px;")
                 self.compact_pnl_board.setText(html)
         except Exception as e:
@@ -5349,7 +5391,7 @@ class ClockWindow(QWidget):
 
         rows = (
             header_row +
-            _make_row("AG", f"沪银主力 ({self.ag_contract})", d_ag, ag_color, False, ag_ref_note, ag_ref_color, _live_map.get("AG", True)) +
+            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref_note, ag_ref_color, _live_map.get("AG", True)) +
             _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref_note, xag_ref_color, _live_map.get("XAG", True)) +
             _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref_note, au_ref_color, _live_map.get("AU", True)) +
             _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref_note, xau_ref_color, _live_map.get("XAU", True)) +
@@ -5370,7 +5412,7 @@ class ClockWindow(QWidget):
             return
         sym_key = link.split(":", 1)[1].strip().upper()
         mapping = {
-            "AG": ("沪银主力", self.ag_contract, self.silver_data),
+            "AG": ("沪银", self.ag_contract, self.silver_data),
             "AU": ("沪金主力", self.au_contract, self.gold_data),
             "XAU": ("伦敦金 (XAUUSD)", "XAUUSD", self.xau_data),
             "XAG": ("伦敦银现 (AGUSDO)", "AGUSDO", self.xag_data),

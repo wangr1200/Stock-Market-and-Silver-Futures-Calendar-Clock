@@ -162,6 +162,13 @@ nh, nlast = create._parse_positions(pos_night_only)
 n_lots = nlast[3] if nlast[3] > 0 else nlast[2]
 check("日盘空回落夜盘9", n_lots == 9)
 
+print("== 沪银合约归一化 _normalize_ag_contract ==")
+check("小写 ag2704 -> AG2704", create._normalize_ag_contract("ag2704") == "AG2704")
+check("大写 AG2704 -> AG2704", create._normalize_ag_contract("AG2704") == "AG2704")
+check("非法值回退 AG0", create._normalize_ag_contract("xxx") == "AG0")
+check("空串回退 AG0", create._normalize_ag_contract("") == "AG0")
+check("主力连续 AG0 回退 AG0", create._normalize_ag_contract("AG0") == "AG0")
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
