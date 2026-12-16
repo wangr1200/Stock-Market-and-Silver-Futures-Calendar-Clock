@@ -14,6 +14,7 @@ from google.oauth2.service_account import Credentials
 from google.auth.transport.requests import AuthorizedSession
 import subprocess
 import threading
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 import calendar
 import logging
@@ -48,13 +49,35 @@ def play_remind_sound():
             pass
 
 def _base_dir():
+    """程序目录：打包后为 exe 同级目录，源码运行时为脚本目录。"""
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
 
-CONFIG_DIR = _base_dir()
-if not os.path.exists(CONFIG_DIR) or not os.access(CONFIG_DIR, os.W_OK):
-    CONFIG_DIR = os.getcwd()
+def _data_dir():
+    """运行时可写数据固定外置目录（打包重建 dist 不丢历史缓存）；源码/打包一致。"""
+    root = os.environ.get("APPDATA") or os.path.expanduser("~")
+    d = os.path.join(root, "rili")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+CONFIG_DIR = _data_dir()
+
+def _migrate_legacy_data():
+    """首次外置：把旧程序目录下的可写数据/凭证迁到外置目录，避免历史缓存丢失。"""
+    legacy = _base_dir()
+    if os.path.abspath(legacy) == os.path.abspath(CONFIG_DIR):
+        return
+    for name in ("config.json", "macro_cache.json", "macro_cal.json", "gcp-key.json"):
+        src = os.path.join(legacy, name)
+        dst = os.path.join(CONFIG_DIR, name)
+        try:
+            if os.path.exists(src) and not os.path.exists(dst):
+                shutil.copy2(src, dst)
+        except Exception:
+            pass
+
+_migrate_legacy_data()
 
 def _internal_dir():
     """打包后只读资源目录（PyInstaller 6 onedir 数据落在 _internal）；源码运行返回脚本目录。"""
@@ -145,11 +168,11 @@ def _save_cfg(data):
         raise
 
 def _repo_dir():
-    search_dirs = [CONFIG_DIR, os.path.dirname(CONFIG_DIR), os.getcwd()]
+    search_dirs = [_base_dir(), os.path.dirname(_base_dir()), os.getcwd()]
     for directory in search_dirs:
         if directory and os.path.isdir(os.path.join(directory, ".git")):
             return directory
-    return CONFIG_DIR
+    return _base_dir()
 
 def safe_float(val, default=0.0):
     try:
@@ -6365,11 +6388,20 @@ class ClockWindow(QWidget):
 
     def update_macro_countdown(self, now):
         now = now.replace(tzinfo=None)  # 事件时间为 naive，差值比较保持同型
+        MACRO_GRACE_SEC = 24 * 3600  # 已公布事件挂 24 小时内保留公布状态，超 24h 切下期倒计时
         upcoming = []
         macro_list = get_dynamic_macro_events()
         for ev in macro_list:
             diff = ev["time"] - now
-            upcoming.append((ev, diff))
+            rolled = False
+            if diff.total_seconds() <= 0 and -diff.total_seconds() > MACRO_GRACE_SEC:
+                nxt = ev.get("next_time")
+                if nxt:
+                    diff = nxt - now
+                    rolled = True
+            ev_disp = dict(ev)
+            ev_disp["_rolled"] = rolled
+            upcoming.append((ev_disp, diff))
 
         # 排序：公布后 12 小时内的已公布事件置顶（收起态优先看刚出的结果）；
         # 未公布事件居中按临近程度排；超过 12 小时的旧已公布事件让位、排末尾，不移除。
@@ -6444,7 +6476,7 @@ class ClockWindow(QWidget):
                 else:
                     sec = int(diff.total_seconds())
                     cd_main = _fmt_cd(sec)
-                    next_ev_dt = ev.get("next_time")
+                    next_ev_dt = None if ev.get("_rolled") else ev.get("next_time")
                     if next_ev_dt:
                         next_sec = int((next_ev_dt - now).total_seconds())
                         cd_str = f"{cd_main} <span style='color: {_m}; font-size: 10px;'>(下次: {_fmt_cd(next_sec)})</span>"
