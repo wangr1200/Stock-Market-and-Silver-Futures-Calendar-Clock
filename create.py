@@ -4364,11 +4364,6 @@ class ClockWindow(QWidget):
         summary_layout = QVBoxLayout(self.summary_card)
         summary_layout.setContentsMargins(3, 4, 3, 4)
         summary_layout.setSpacing(0)
-        self.summary_t_brief = QLabel()
-        self.summary_t_brief.setAlignment(Qt.AlignCenter)
-        self.summary_t_brief.setWordWrap(True)
-        self.summary_t_brief.setStyleSheet("background: transparent; border: none;")
-        summary_layout.addWidget(self.summary_t_brief)
         self.summary_latest = QLabel()
         self.summary_latest.setAlignment(Qt.AlignCenter)
         self.summary_latest.setWordWrap(True)
@@ -5312,43 +5307,6 @@ class ClockWindow(QWidget):
                         continue
 
             self.summary_latest.setText("".join(lines))
-
-            # 小结：最新交易日下，日盘/夜盘各自对冲行 + 一行合并今日总盈亏
-            try:
-                totals = _trade_day_totals(deals)
-                t_groups = _t_offset_groups(deals)
-                brief_lines = []
-                if totals:
-                    latest_trade = max(totals.keys())
-                    for g in [x for x in t_groups if x["trade_date"] == latest_trade]:
-                        pnl_c = AR_UP if g["pnl"] >= 0 else AR_DOWN
-                        net_c = AR_UP if g["net"] >= 0 else AR_DOWN
-                        pnl_txt = ("+%.2f" % g["pnl"]) if g["pnl"] >= 0 else "%.2f" % g["pnl"]
-                        net_txt = ("+%.2f" % g["net"]) if g["net"] >= 0 else "%.2f" % g["net"]
-                        is_night = g["session"] == "夜盘"
-                        icon = "☾" if is_night else "●"
-                        icon_c = AR_ACCENT if is_night else pnl_c
-                        brief_lines.append(
-                            '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
-                            '<span style="color:%s;">%s</span>　<span style="color:%s;">%s</span>　'
-                            'T盈亏 <span style="color:%s;">%s</span>　'
-                            '净赚 <span style="color:%s;">%s</span></div>'
-                            % (_t, icon_c, icon, _m, g["session"], pnl_c, pnl_txt, net_c, net_txt))
-                    t = totals[latest_trade]
-                    pnl_c = AR_UP if t["pnl"] >= 0 else AR_DOWN
-                    net_c = AR_UP if t["net"] >= 0 else AR_DOWN
-                    pnl_txt = ("+%.2f" % t["pnl"]) if t["pnl"] >= 0 else "%.2f" % t["pnl"]
-                    net_txt = ("+%.2f" % t["net"]) if t["net"] >= 0 else "%.2f" % t["net"]
-                    brief_lines.append(
-                        '<div style="text-align:center;font-size:12px;font-weight:bold;color:%s;padding:1px 0;">'
-                        '<span style="color:%s;">●</span>　<span style="color:%s;">合并</span>　'
-                        'T合计 <span style="color:%s;">%s</span>　'
-                        '净赚 <span style="color:%s;">%s</span></div>'
-                        % (_t, AR_ACCENT, _m, pnl_c, pnl_txt, net_c, net_txt))
-                self.summary_t_brief.setText("".join(brief_lines))
-            except Exception as e:
-                log_error(e, "SummaryBrief")
-                self.summary_t_brief.setText("")
         except Exception as e:
             log_error(e, "SummaryBoard")
 
