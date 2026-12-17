@@ -392,6 +392,7 @@ _NARWHAL_MATCHERS = [
 _PUB_MEASURE = {
     "美国PPI数据公布": ["producer_price_change_yoy"],
     "美国CPI数据公布": ["cpi_yoy"],
+    "欧洲央行利率决议": ["deposit_facility_rate"],
 }
 
 def _narwhal_pub(release, preferred):
@@ -2909,7 +2910,8 @@ class MacroDataWorker(QThread):
             "key": "欧洲央行利率决议",
             "must": ["欧洲央行"],
             "exclude": ["讲话", "拉加德", "将于", "调查"],
-            "actual": r"再融资利率(?:维持在|维持|为|于|降至|升至|下调至|上调至)?\s*(\d+(?:\.\d+)?)%",
+            # 主政策利率为存款(机制/便利)利率；再融资利率作次选；允许动词与数字间有插入语
+            "actual": r"存款(?:机制|便利)?利率(?:[^0-9%]{0,15}?)(\d+(?:\.\d+)?)%|主要?再融资利率(?:[^0-9%]{0,15}?)(\d+(?:\.\d+)?)%",
             "consensus": r"",
             "unit": "%",
         },
@@ -2932,7 +2934,8 @@ class MacroDataWorker(QThread):
             num = ma.group(2)
             actual = ("-" + num) if verb == "减少" else num
         else:
-            actual = ma.group(1)
+            # alternation 多组时取首个非空捕获组（存款利率优先，再融资利率次选）
+            actual = next((g for g in ma.groups() if g is not None), None)
         consensus = ""
         if rule["consensus"]:
             mc = re.search(rule["consensus"], text)
