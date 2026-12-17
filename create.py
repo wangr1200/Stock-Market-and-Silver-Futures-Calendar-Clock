@@ -396,7 +396,8 @@ _PUB_MEASURE = {
 }
 
 def _narwhal_pub(release, preferred):
-    """从 release.values 提取已公布值：优先指定 measure，否则取首个有 actual 的年率项；无 actual 返回 None。
+    """从 release.values 提取公布值：优先指定 measure，否则取首个有 actual 的年率项。
+    actual 缺失但有 consensus 时仍保留预期（供快讯侧补预期算研判）；两者都无返回 None。
     consensus 若首选 measure 缺省，回退到同事件第一条有预期的年率项；percent 归一为 %。"""
     vals = release.get("values") or []
 
@@ -404,10 +405,13 @@ def _narwhal_pub(release, preferred):
         u = str(u or "").lower()
         return "%" if u in ("percent", "pct", "rate", "%") else (u or "%")
 
+    def _has(v):
+        return v.get("actual") is not None or v.get("consensus") is not None
+
     hit = None
     for m in preferred:
         for v in vals:
-            if v.get("measure") == m and v.get("actual") is not None:
+            if v.get("measure") == m and _has(v):
                 hit = v
                 break
         if hit:
@@ -417,10 +421,8 @@ def _narwhal_pub(release, preferred):
             if v.get("actual") is not None and v.get("transformation") == "year_over_year":
                 hit = v
                 break
-    if not hit:
-        return None
-    actual = hit.get("actual")
-    consensus = hit.get("consensus")
+    actual = hit.get("actual") if hit else None
+    consensus = hit.get("consensus") if hit else None
     if consensus is None:
         for v in vals:
             m = str(v.get("measure") or "")
@@ -429,7 +431,9 @@ def _narwhal_pub(release, preferred):
             if v.get("transformation") == "year_over_year" and v.get("consensus") is not None:
                 consensus = v.get("consensus")
                 break
-    return {"actual": actual, "consensus": consensus, "unit": _norm_unit(hit.get("unit"))}
+    if actual is None and consensus is None:
+        return None
+    return {"actual": actual, "consensus": consensus, "unit": _norm_unit(hit.get("unit") if hit else None)}
 
 
 def _narwhal_key():
@@ -515,9 +519,9 @@ def _fetch_narwhal_cal():
         latest_rel = next((x for t, x in rels if t == future[0]), None)
         if latest_rel and str(latest_rel.get("status")) == "published":
             pub = _narwhal_pub(latest_rel, _PUB_MEASURE.get(name, []))
-            if pub and pub.get("actual") is not None:
+            if pub and (pub.get("actual") is not None or pub.get("consensus") is not None):
                 entry["pub"] = {
-                    "actual": str(pub["actual"]),
+                    "actual": str(pub["actual"]) if pub.get("actual") is not None else "",
                     "consensus": str(pub.get("consensus") or ""),
                     "unit": pub.get("unit") or "%",
                 }
@@ -2844,7 +2848,7 @@ class MacroDataWorker(QThread):
             cal = _load_macro_cal()
             for name, ce in cal.items():
                 pub = ce.get("pub")
-                if not pub or pub.get("actual") is None:
+                if not pub or pub.get("actual") in (None, ""):
                     continue
                 if name in results:
                     continue
@@ -2978,6 +2982,14 @@ class MacroDataWorker(QThread):
                             continue
                         actual, consensus = m
                         unit = rule["unit"]
+                        # 快讯未带预期时，从 Narwhal 日历缓存补 consensus，用于研判与展示
+                        if not consensus:
+                            try:
+                                _cal = _load_macro_cal()
+                                _pub = (_cal.get(rule["key"]) or {}).get("pub") or {}
+                                consensus = str(_pub.get("consensus") or "")
+                            except Exception:
+                                consensus = ""
                         act_str = f"{actual}{unit}"
                         if consensus:
                             exp_str = f" (预期{consensus}{unit})"
@@ -3007,6 +3019,8 @@ class MacroDataWorker(QThread):
                     else:
                         results[ev_name] = "数据同步中"
 
+        # 快讯产生的研判同步回写缓存，供界面标签与后续轮次复用
+        self.cached_judgments.update(judgments)
         return results
 
     def run(self):
