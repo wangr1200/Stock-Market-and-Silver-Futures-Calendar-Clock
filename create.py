@@ -3959,7 +3959,7 @@ class IntradayChartDialog(QDialog):
 
 class ClockWindow(QWidget):
     # 游戏前台自动取消置顶：匹配魔兽争霸进程名（经典 war3.exe / 重制版 Warcraft III.exe / wc3）
-    _GAME_EXE_KEYWORDS = ("war3", "warcraft", "wc3")
+    _GAME_EXE_KEYWORDS = ("war3", "warcraft", "wc3", "frozen", "throne")
 
     def _foreground_is_game(self):
         """检测当前前台窗口是否魔兽争霸；任何异常静默返回 False，不影响主流程。"""
