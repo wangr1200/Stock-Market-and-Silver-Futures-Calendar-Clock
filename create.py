@@ -3958,36 +3958,24 @@ class IntradayChartDialog(QDialog):
 
 
 class ClockWindow(QWidget):
-    # 游戏前台自动取消置顶：匹配魔兽争霸进程名（经典 war3.exe / 重制版 Warcraft III.exe / wc3）
+    # 游戏前台自动取消置顶：匹配魔兽争霸窗口类名/标题（经典 war3 / 重制版 Warcraft III / 冰封王座 Frozen Throne）
     _GAME_EXE_KEYWORDS = ("war3", "warcraft", "wc3", "frozen", "throne")
 
     def _foreground_is_game(self):
-        """检测当前前台窗口是否魔兽争霸；任何异常静默返回 False，不影响主流程。"""
+        """检测前台窗口是否魔兽争霸。游戏进程完整性更高时 OpenProcess 会被拒(错误5)，
+        拿不到进程路径，因此直接读前台窗口的类名与标题匹配，无需目标进程句柄；异常静默返回 False。"""
         try:
             import ctypes
-            from ctypes import wintypes
             user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
             hwnd = user32.GetForegroundWindow()
             if not hwnd:
                 return False
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if not pid.value:
-                return False
-            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-            if not h:
-                return False
-            try:
-                buf = ctypes.create_unicode_buffer(260)
-                size = wintypes.DWORD(260)
-                if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                    return False
-                name = os.path.basename(buf.value).lower()
-                return any(k in name for k in self._GAME_EXE_KEYWORDS)
-            finally:
-                kernel32.CloseHandle(h)
+            cls = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, cls, 256)
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title, 512)
+            haystack = (cls.value + " " + title.value).lower()
+            return any(k in haystack for k in self._GAME_EXE_KEYWORDS)
         except Exception:
             return False
 
