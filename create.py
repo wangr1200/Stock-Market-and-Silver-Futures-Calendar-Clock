@@ -2188,7 +2188,7 @@ class SettingsDialog(QDialog):
         form_layout.addRow(self.autostart_chk)
 
         self.ontop_chk = QCheckBox("窗口始终置顶")
-        self.ontop_chk.setChecked(bool(self.parent_window.windowFlags() & Qt.WindowStaysOnTopHint))
+        self.ontop_chk.setChecked(bool(getattr(self.parent_window, "_user_ontop", True)))
         self.ontop_chk.setStyleSheet("color: #e2e8f0; font-size: 13px;")
         self.ontop_chk.stateChanged.connect(self.toggle_ontop)
         form_layout.addRow(self.ontop_chk)
@@ -2242,12 +2242,9 @@ class SettingsDialog(QDialog):
 
     def toggle_ontop(self, state):
         if self.parent_window:
-            flags = self.parent_window.windowFlags()
-            if state == Qt.Checked:
-                self.parent_window.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
-            else:
-                self.parent_window.setWindowFlags(flags & ~Qt.WindowStaysOnTopHint)
-            self.parent_window.show()
+            self.parent_window._user_ontop = (state == Qt.Checked)
+            self.parent_window._suppressed_by_game = False
+            self.parent_window._apply_ontop_policy()
             self.parent_window.save_settings()
 
     def change_theme(self, index):
@@ -3961,6 +3958,56 @@ class IntradayChartDialog(QDialog):
 
 
 class ClockWindow(QWidget):
+    # 游戏前台自动取消置顶：匹配魔兽争霸进程名（经典 war3.exe / 重制版 Warcraft III.exe / wc3）
+    _GAME_EXE_KEYWORDS = ("war3", "warcraft", "wc3")
+
+    def _foreground_is_game(self):
+        """检测当前前台窗口是否魔兽争霸；任何异常静默返回 False，不影响主流程。"""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return False
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+            if not h:
+                return False
+            try:
+                buf = ctypes.create_unicode_buffer(260)
+                size = wintypes.DWORD(260)
+                if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    return False
+                name = os.path.basename(buf.value).lower()
+                return any(k in name for k in self._GAME_EXE_KEYWORDS)
+            finally:
+                kernel32.CloseHandle(h)
+        except Exception:
+            return False
+
+    def _apply_ontop_policy(self):
+        """游戏前台时强制非置顶；其余按用户偏好。仅在目标状态与当前不同时重建标志，避免闪烁。"""
+        want_top = self._user_ontop and not self._suppressed_by_game
+        cur_top = bool(self.windowFlags() & Qt.WindowStaysOnTopHint)
+        if want_top == cur_top:
+            return
+        flags = self.windowFlags()
+        if want_top:
+            self.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
+        else:
+            self.setWindowFlags(flags & ~Qt.WindowStaysOnTopHint)
+        self.show()
+
+    def _refresh_ontop_policy(self):
+        self._suppressed_by_game = self._foreground_is_game()
+        self._apply_ontop_policy()
+
     def load_settings(self):
         data = _load_cfg()
 
@@ -3974,7 +4021,8 @@ class ClockWindow(QWidget):
         opacity = data.get("opacity", 0.95)
         self.setWindowOpacity(opacity)
         
-        ontop = data.get("ontop", True)
+        ontop = bool(data.get("ontop", True))
+        self._user_ontop = ontop
         flags = self.windowFlags()
         if ontop:
             self.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
@@ -4065,7 +4113,7 @@ class ClockWindow(QWidget):
                 data.update({
                     "theme_index": theme_idx,
                     "opacity": self.windowOpacity(),
-                    "ontop": bool(self.windowFlags() & Qt.WindowStaysOnTopHint),
+                    "ontop": self._user_ontop,
                     "locked": self.is_locked,
                     "pos_x": self.x(),
                     "pos_y": self.y(),
@@ -4088,6 +4136,9 @@ class ClockWindow(QWidget):
         self.is_docked = False
         self.normal_geometry = QRect()
         self.hud_pulse_on = True
+        # 置顶策略：_user_ontop 为用户偏好（落盘），游戏前台时临时压制置顶，离开后按偏好恢复
+        self._user_ontop = True
+        self._suppressed_by_game = False
         
         try:
             _cfg_init = _load_cfg()
@@ -4447,6 +4498,11 @@ class ClockWindow(QWidget):
         self.timer.timeout.connect(self.update_clock)
         self.timer.start(1000)
         self.update_clock()
+
+        # 每 2 秒检测一次前台是否游戏：是则临时取消置顶，离开后恢复用户偏好
+        self._ontop_policy_timer = QTimer(self)
+        self._ontop_policy_timer.timeout.connect(self._refresh_ontop_policy)
+        self._ontop_policy_timer.start(2000)
 
         # 启动后按真实内容重排一次，避免初始 sizeHint 虚高撑出底部留白
         QTimer.singleShot(120, self._macro_relayout)
@@ -5662,7 +5718,7 @@ class ClockWindow(QWidget):
             self._memo_ui_timer.stop()
         except Exception:
             pass
-        for _tname in ("timer", "marquee_timer"):
+        for _tname in ("timer", "marquee_timer", "_ontop_policy_timer"):
             try:
                 getattr(self, _tname).stop()
             except Exception:
