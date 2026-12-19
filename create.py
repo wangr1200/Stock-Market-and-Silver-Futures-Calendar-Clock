@@ -4637,6 +4637,8 @@ class ClockWindow(QWidget):
     REF_WINDOWS = {"02:30": ("02:30", "10:15"), "10:15": ("10:15", "11:30"), "11:30": ("11:30", "15:00"), "15:00": ("15:00", "02:30")}
     SLOT_START_MIN = {"02:30": 150, "10:15": 615, "11:30": 690, "15:00": 900}
     REF_SAVE_WINDOW_MIN = 3
+    # 面板五时点价格快照（沪银/伦敦银）
+    SNAP_SLOTS = ["02:30", "09:00", "11:30", "15:00", "21:00"]
 
     def _save_refs(self, cfg_key, refs):
         """把分段基准合并写入 config.json，其余键保留。"""
@@ -4868,11 +4870,18 @@ class ClockWindow(QWidget):
                 if not m:
                     return 0.0
                 arr = json.loads(m.group(0))
+                best = 0.0
                 for row in arr:
                     d = str(row.get("d", ""))
-                    if d[:10] == day and d[11:16] == slot:
-                        return safe_float(row.get("c", 0), 0.0)
-                return 0.0
+                    if d[:10] != day:
+                        continue
+                    t = d[11:16]
+                    c = safe_float(row.get("c", 0), 0.0)
+                    if t == slot:
+                        return c
+                    if t < slot:
+                        best = c
+                return best
             else:
                 # 外盘基准与弹窗分时同口径：优先取外汇现货 fx 1 分钟线收盘价（c），
                 # 取不到再回退全球期货分时，避免源失效导致基准缺失。
@@ -4886,11 +4895,17 @@ class ClockWindow(QWidget):
                         body = resp.text.split("(", 1)[1].rsplit(")", 1)[0]
                         parsed = json.loads(body)
                         arr = parsed.get("result", {}).get("data", []) if isinstance(parsed, dict) else parsed
+                        best = 0.0
                         for row in (arr or []):
                             if isinstance(row, dict):
                                 t = str(row.get("d", ""))
+                                c = safe_float(row.get("c", 0), 0.0)
                                 if t[11:16] == slot:
-                                    return safe_float(row.get("c", 0), 0.0)
+                                    return c
+                                if t[11:16] < slot:
+                                    best = c
+                        if best > 0:
+                            return best
                 except Exception:
                     pass
                 # 回退：全球期货分时
@@ -4901,6 +4916,7 @@ class ClockWindow(QWidget):
                     return 0.0
                 obj = json.loads(m.group(1))
                 rows = obj.get("minLine_1d") or []
+                best = 0.0
                 for row in rows:
                     if len(row) >= 10:
                         t, p = row[4], row[1]
@@ -4908,9 +4924,13 @@ class ClockWindow(QWidget):
                         t, p = row[0], row[1]
                     else:
                         continue
-                    if str(t) == slot:
-                        return safe_float(p, 0.0)
-                return 0.0
+                    t = str(t)
+                    p = safe_float(p, 0.0)
+                    if t == slot:
+                        return p
+                    if t < slot:
+                        best = p
+                return best
         except Exception:
             return 0.0
 
@@ -4985,6 +5005,40 @@ class ClockWindow(QWidget):
             return abs(price - prev) / prev < 0.0005
         except Exception:
             return False
+
+    def _collect_snapshots(self, refs, cfg_key, kind, symbol, data_obj, now):
+        """采集当天五时点价格快照：已过时点优先分钟线就近取价，窗口内用实时价兜底；落本地+云端。"""
+        try:
+            day = now.strftime("%Y-%m-%d")
+            prev_day = (now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            hhmm = now.strftime("%H:%M")
+            now_min = now.hour * 60 + now.minute
+            live = safe_float((data_obj or {}).get("price", 0), 0.0) > 0
+            for slot in self.SNAP_SLOTS:
+                cur = refs.get(slot)
+                if self._ref_date_fresh(slot, cur, day, prev_day, hhmm):
+                    continue
+                slot_min = int(slot[:2]) * 60 + int(slot[3:5])
+                if now_min < slot_min:
+                    continue
+                price = 0.0
+                try:
+                    price = self._fetch_slot_close(kind, symbol, slot, day)
+                except Exception:
+                    price = 0.0
+                if price <= 0 and live and 0 <= now_min - slot_min <= self.REF_SAVE_WINDOW_MIN:
+                    price = safe_float((data_obj or {}).get("price", 0), 0.0)
+                if price <= 0:
+                    continue
+                if self._ref_price_anomaly(refs, price, kind):
+                    continue
+                with self._refs_lock:
+                    refs[slot] = {"date": day, "price": price}
+                    snap = dict(refs)
+                self._save_refs(cfg_key, snap)
+                self._record_close_to_sheet(cfg_key, slot, day, price)
+        except Exception as e:
+            log_error(e, "_collect_snapshots")
 
     def update_xag_refs(self, now):
         self._update_refs(self.xag_refs, getattr(self, "xag_live", False), getattr(self, "xag_data", {}), "xag_refs", now, "global", "XAG")
@@ -5555,8 +5609,9 @@ class ClockWindow(QWidget):
             _dt = now_cn()
             _hhmm = _dt.strftime("%H:%M")
             _day = _dt.strftime("%Y-%m-%d")
+            _prev = (_dt - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
         except Exception:
-            _hhmm = _day = ""
+            _hhmm = _day = _prev = ""
 
         def _ref_calc(refs, d_obj):
             res = {"valid": False, "base": 0.0, "cur": 0.0, "diff": 0.0, "rpct": 0.0,
@@ -5601,51 +5656,71 @@ class ClockWindow(QWidget):
         slv_color = GRAY if not _live_map.get("SLV", True) else (AR_UP if slv_chg >= 0 else AR_DOWN)
         btc_color = AR_UP if btc_chg >= 0 else AR_DOWN
 
-        def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True, ref=None):
-            ref = ref or {}
-            if ref.get("valid", False):
-                _dec = ref.get("dec", 2)
-                chg_txt = f"{ref.get('diff', 0.0):+.{_dec}f}"
-                pct_txt = f"{ref.get('rpct', 0.0):+.2f}%"
-                row_color = ref.get("color", pct_color)
-                note = ref.get("note", "")
-                note_color = ref.get("note_color", _m)
-            else:
-                chg_txt = str(d_obj.get("change", "--"))
-                pct_txt = str(d_obj.get("change_pct", "--"))
-                row_color = pct_color
-                note = ""
-                note_color = _m
+        def _dec_of(d_obj):
+            p = str(d_obj.get("price", "") or "")
+            return len(p.split(".")[1]) if "." in p else 2
+
+        def _snap_txt(refs, slot, dec):
+            cur = (refs or {}).get(slot)
+            try:
+                if cur and cur.get("price") and self._ref_date_fresh(slot, cur, _day, _prev, _hhmm):
+                    return f"{float(cur['price']):.{dec}f}"
+            except Exception:
+                pass
+            return "--"
+
+        def _snap_row(sym_key, label_txt, d_obj, refs, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            dec = _dec_of(d_obj)
+            price_txt = str(d_obj.get("price", "--"))
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
             a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            a_c = f'style="color: {row_color}; text-decoration: none;" href="quote:{sym_key}"'
-            price_txt = str(d_obj.get("price", "--"))
-            note_html = (f'<div style="font-size:10px;font-weight:normal;color:{note_color};padding-top:2px;white-space:nowrap;">{note}</div>' if note else "")
+            snap_cells = "".join(
+                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{_snap_txt(refs, s, dec)}</a></td>'
+                for s in self.SNAP_SLOTS
+            )
             return (
-                f'<tr>'
-                f'<td width="40%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a>{note_html}</td>'
-                f'<td width="22%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
-                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {row_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
-                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {row_color}; padding: 5px 4px 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
-                f'</tr>'
+                '<tr>'
+                f'<td width="22%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
+                f'<td width="13%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
+                f'{snap_cells}</tr>'
             )
 
+        def _chg_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True):
+            b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            chg_txt = str(d_obj.get("change", "--"))
+            pct_txt = str(d_obj.get("change_pct", "--"))
+            a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
+            a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
+            a_c = f'style="color: {pct_color}; text-decoration: none;" href="quote:{sym_key}"'
+            price_txt = str(d_obj.get("price", "--"))
+            blank = f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {_m}; padding: 5px 5px; white-space: nowrap; {b_style}"></td>'
+            return (
+                '<tr>'
+                f'<td width="22%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
+                f'<td width="13%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
+                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
+                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
+                f'{blank}{blank}{blank}</tr>'
+            )
+
+        _slot_heads = "".join(
+            f'<td width="13%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">{s}</td>'
+            for s in self.SNAP_SLOTS
+        )
         header_row = (
             '<tr>'
-            f'<td width="40%" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 4px 4px 4px; border-bottom: 1px solid {_bd};">标的装甲列</td>'
-            f'<td width="22%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">最新价</td>'
-            f'<td width="19%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">涨跌额</td>'
-            f'<td width="19%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 4px 4px 5px; border-bottom: 1px solid {_bd};">涨跌幅</td>'
-            '</tr>'
+            f'<td width="22%" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 4px 4px 4px; border-bottom: 1px solid {_bd};">标的装甲列</td>'
+            f'<td width="13%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">最新价</td>'
+            f'{_slot_heads}</tr>'
         )
 
         rows = (
             header_row +
-            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref) +
-            _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref) +
-            _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
-            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref)
+            _snap_row("AG", f"沪银 ({self.ag_contract})", d_ag, getattr(self, "ag_refs", {}), False) +
+            _snap_row("XAG", "伦敦银现 (AGUSDO)", d_xag, getattr(self, "xag_refs", {}), True) +
+            _chg_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
+            _chg_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True)
         )
 
         html_text = (
@@ -6500,6 +6575,8 @@ class ClockWindow(QWidget):
         self.update_ag_refs(now)
         self.update_au_refs(now)
         self.update_btc_refs(now)
+        self._collect_snapshots(self.ag_refs, "ag_refs", "futures", self._position_ag_contract(), self.silver_data, now)
+        self._collect_snapshots(self.xag_refs, "xag_refs", "global", "XAG", self.xag_data, now)
         self._maybe_sync_refs_cloud(now)
         week_days = ['星期一','星期二','星期三','星期四','星期五','星期六','星期日']
         
