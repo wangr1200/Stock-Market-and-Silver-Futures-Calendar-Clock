@@ -3875,10 +3875,11 @@ class ClockWindow(QWidget):
     _GAME_EXE_KEYWORDS = ("war3", "warcraft", "wc3", "frozen", "throne")
 
     def _foreground_is_game(self):
-        """检测前台窗口是否魔兽争霸。游戏进程完整性更高时 OpenProcess 会被拒(错误5)，
-        拿不到进程路径，因此直接读前台窗口的类名与标题匹配，无需目标进程句柄；异常静默返回 False。"""
+        """检测前台窗口是否魔兽争霸。读前台窗口类名/标题，并取进程名做兜底匹配。
+        高完整性游戏进程 OpenProcess 可能被拒(错误5)，进程名取不到则只按类名标题匹配；异常静默返回 False。"""
         try:
             import ctypes
+            from ctypes import wintypes
             user32 = ctypes.windll.user32
             hwnd = user32.GetForegroundWindow()
             if not hwnd:
@@ -3887,23 +3888,43 @@ class ClockWindow(QWidget):
             user32.GetClassNameW(hwnd, cls, 256)
             title = ctypes.create_unicode_buffer(512)
             user32.GetWindowTextW(hwnd, title, 512)
-            haystack = (cls.value + " " + title.value).lower()
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            proc = ""
+            try:
+                hproc = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                if hproc:
+                    buf = ctypes.create_unicode_buffer(260)
+                    size = wintypes.DWORD(260)
+                    if ctypes.windll.kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                        proc = buf.value.rsplit("\\", 1)[-1].lower()
+                    ctypes.windll.kernel32.CloseHandle(hproc)
+            except Exception:
+                proc = ""
+            haystack = (cls.value + " " + title.value + " " + proc).lower()
             return any(k in haystack for k in self._GAME_EXE_KEYWORDS)
         except Exception:
             return False
 
     def _apply_ontop_policy(self):
-        """游戏前台时强制非置顶；其余按用户偏好。仅在目标状态与当前不同时重建标志，避免闪烁。"""
+        """游戏前台时强制非置顶，其余按用户偏好。用原生 SetWindowPos + SWP_NOACTIVATE 切换置顶，
+        不重建 Qt 窗口、不激活窗口，避免游戏前台时把面板重新拉到最前。"""
         want_top = self._user_ontop and not self._suppressed_by_game
-        cur_top = bool(self.windowFlags() & Qt.WindowStaysOnTopHint)
-        if want_top == cur_top:
+        if want_top == getattr(self, "_top_state", self._user_ontop):
             return
-        flags = self.windowFlags()
-        if want_top:
-            self.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
-        else:
-            self.setWindowFlags(flags & ~Qt.WindowStaysOnTopHint)
-        self.show()
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            user32 = ctypes.windll.user32
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOACTIVATE = 0x0010
+            target = -1 if want_top else -2  # HWND_TOPMOST / HWND_NOTOPMOST
+            user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(target),
+                                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        except Exception:
+            pass
+        self._top_state = want_top
 
     def _refresh_ontop_policy(self):
         self._suppressed_by_game = self._foreground_is_game()
@@ -3924,6 +3945,7 @@ class ClockWindow(QWidget):
         
         ontop = bool(data.get("ontop", True))
         self._user_ontop = ontop
+        self._top_state = ontop
         flags = self.windowFlags()
         if ontop:
             self.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
@@ -4041,7 +4063,8 @@ class ClockWindow(QWidget):
         # 置顶策略：_user_ontop 为用户偏好（落盘），游戏前台时临时压制置顶，离开后按偏好恢复
         self._user_ontop = True
         self._suppressed_by_game = False
-        
+        self._top_state = True
+
         try:
             _cfg_init = _load_cfg()
             _ti = _cfg_init.get("theme_index", 0)
@@ -4397,10 +4420,10 @@ class ClockWindow(QWidget):
         self.timer.start(1000)
         self.update_clock()
 
-        # 每 2 秒检测一次前台是否游戏：是则临时取消置顶，离开后恢复用户偏好
+        # 每 1 秒检测一次前台是否游戏：是则临时取消置顶，离开后恢复用户偏好
         self._ontop_policy_timer = QTimer(self)
         self._ontop_policy_timer.timeout.connect(self._refresh_ontop_policy)
-        self._ontop_policy_timer.start(2000)
+        self._ontop_policy_timer.start(1000)
 
         # 启动后按真实内容重排一次，避免初始 sizeHint 虚高撑出底部留白
         QTimer.singleShot(120, self._macro_relayout)
