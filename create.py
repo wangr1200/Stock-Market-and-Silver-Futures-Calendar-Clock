@@ -4896,6 +4896,15 @@ class ClockWindow(QWidget):
 
     def _ref_slot_now(self, hhmm):
         """按当前时间返回应对比的上一收盘时点 slot（收盘→下一收盘，全程覆盖；15:00段跨午夜）。"""
+        try:
+            _wd = now_cn().weekday()
+        except Exception:
+            _wd = -1
+        # 周末休市按沪银时间表锚定最近收盘：周六 02:30 前仍属周五夜盘延续（比15:00），02:30 后及周日全天比02:30。
+        if _wd == 5:
+            return "15:00" if hhmm < "02:30" else "02:30"
+        if _wd == 6:
+            return "02:30"
         if hhmm >= "15:00" or hhmm < "02:30":
             return "15:00"
         if "02:30" <= hhmm < "10:15":
@@ -4907,7 +4916,7 @@ class ClockWindow(QWidget):
         return None
 
     def _ref_date_fresh(self, slot, cur, day, prev_day, hhmm=None):
-        """基准日期是否仍有效：15:00 段跨午夜凌晨可沿用昨日；当天15:00收盘后只认今天。"""
+        """基准日期是否仍有效：15:00 段跨午夜凌晨可沿用昨日；02:30 段跨到周日/次日凌晨可沿用前一交易日。"""
         if not cur:
             return False
         d = str(cur.get("date", ""))
@@ -4915,6 +4924,8 @@ class ClockWindow(QWidget):
             # 当天收盘后(hhmm>=15:00)本地仍是昨日日期，说明今日收盘未入本地，应允许云端今日值回填
             if hhmm is not None and hhmm >= "15:00":
                 return d == day
+            return d in (day, prev_day)
+        if slot == "02:30":
             return d in (day, prev_day)
         return d == day
 
@@ -5527,8 +5538,9 @@ class ClockWindow(QWidget):
         except Exception:
             _hhmm = _day = ""
 
-        def _ref_pct(refs, d_obj):
-            note, color = "", "#94a3b8"
+        def _ref_calc(refs, d_obj):
+            res = {"valid": False, "base": 0.0, "cur": 0.0, "diff": 0.0, "rpct": 0.0,
+                   "slot": "", "base_s": "--", "dec": 2, "color": AR_MUTED, "note": "", "note_color": AR_MUTED}
             try:
                 _slot = self._ref_slot_now(_hhmm)
                 _xref = (refs or {}).get(_slot) if _slot else None
@@ -5538,21 +5550,22 @@ class ClockWindow(QWidget):
                     _base = float(_xref["price"])
                     if _cur > 0 and _base > 0:
                         _rpct = (_cur - _base) / _base * 100.0
-                        _rsign = "+" if _rpct >= 0 else ""
                         _pstr = str(d_obj.get("price", "") or "")
                         _dec = len(_pstr.split(".")[1]) if "." in _pstr else 2
                         _base_s = f"{_base:.{_dec}f}"
-                        note = f"较{_slot}({_base_s}) {_rsign}{_rpct:.2f}%"
-                        color = AR_UP if _rpct >= 0 else AR_DOWN
+                        _color = AR_UP if _rpct >= 0 else AR_DOWN
+                        res.update(valid=True, base=_base, cur=_cur, diff=_cur - _base, rpct=_rpct,
+                                   slot=_slot, base_s=_base_s, dec=_dec, color=_color,
+                                   note=f"基准{_slot} {_base_s}", note_color=AR_MUTED)
             except Exception:
-                note, color = "", AR_MUTED
-            return note, color
+                pass
+            return res
 
-        xau_ref_note, xau_ref_color = _ref_pct(getattr(self, "xau_refs", {}), d_xau)
-        xag_ref_note, xag_ref_color = _ref_pct(getattr(self, "xag_refs", {}), d_xag)
-        ag_ref_note, ag_ref_color = _ref_pct(getattr(self, "ag_refs", {}), d_ag)
-        au_ref_note, au_ref_color = _ref_pct(getattr(self, "au_refs", {}), d_au)
-        btc_ref_note, btc_ref_color = _ref_pct(getattr(self, "btc_refs", {}), d_btc)
+        ag_ref = _ref_calc(getattr(self, "ag_refs", {}), d_ag)
+        xag_ref = _ref_calc(getattr(self, "xag_refs", {}), d_xag)
+        au_ref = _ref_calc(getattr(self, "au_refs", {}), d_au)
+        xau_ref = _ref_calc(getattr(self, "xau_refs", {}), d_xau)
+        btc_ref = _ref_calc(getattr(self, "btc_refs", {}), d_btc)
 
         _bg = (self.current_bg_color or "").lower()
         _bd = "#dce1e9" if _bg == "#f3f5f8" else ("#33363c" if _bg == "#16181c" else "#1f232b")
@@ -5567,22 +5580,33 @@ class ClockWindow(QWidget):
         slv_color = GRAY if not _live_map.get("SLV", True) else (AR_UP if slv_chg >= 0 else AR_DOWN)
         btc_color = AR_UP if btc_chg >= 0 else AR_DOWN
 
-        def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True, ref_note="", ref_note_color=None):
-            ref_note_color = ref_note_color or _m
+        def _make_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True, ref=None):
+            ref = ref or {}
+            if ref.get("valid", False):
+                _dec = ref.get("dec", 2)
+                chg_txt = f"{ref.get('diff', 0.0):+.{_dec}f}"
+                pct_txt = f"{ref.get('rpct', 0.0):+.2f}%"
+                row_color = ref.get("color", pct_color)
+                note = ref.get("note", "")
+                note_color = ref.get("note_color", _m)
+            else:
+                chg_txt = str(d_obj.get("change", "--"))
+                pct_txt = str(d_obj.get("change_pct", "--"))
+                row_color = pct_color
+                note = ""
+                note_color = _m
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
             a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            a_c = f'style="color: {pct_color}; text-decoration: none;" href="quote:{sym_key}"'
+            a_c = f'style="color: {row_color}; text-decoration: none;" href="quote:{sym_key}"'
             price_txt = str(d_obj.get("price", "--"))
-            chg_txt = str(d_obj.get("change", "--"))
-            pct_txt = str(d_obj.get("change_pct", "--"))
-            note_html = (f'<div style="font-size:10px;font-weight:normal;color:{ref_note_color};padding-top:2px;white-space:nowrap;">{ref_note}</div>' if ref_note else "")
+            note_html = (f'<div style="font-size:10px;font-weight:normal;color:{note_color};padding-top:2px;white-space:nowrap;">{note}</div>' if note else "")
             return (
                 f'<tr>'
                 f'<td width="40%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a>{note_html}</td>'
                 f'<td width="22%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
-                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
-                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 4px 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
+                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {row_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
+                f'<td width="19%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {row_color}; padding: 5px 4px 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
                 f'</tr>'
             )
 
@@ -5597,13 +5621,13 @@ class ClockWindow(QWidget):
 
         rows = (
             header_row +
-            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref_note, ag_ref_color) +
-            _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref_note, xag_ref_color) +
-            _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref_note, au_ref_color) +
-            _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref_note, xau_ref_color) +
-            _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True, "", None) +
-            _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True, "", None) +
-            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref_note, btc_ref_color)
+            _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref) +
+            _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref) +
+            _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref) +
+            _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref) +
+            _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True) +
+            _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
+            _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref)
         )
 
         html_text = (
@@ -6756,5 +6780,8 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     window = ClockWindow()
-    window.show()
+    window.showNormal()
+    window.raise_()
+    window.activateWindow()
+    QTimer.singleShot(200, lambda: (window.showNormal(), window.raise_(), window.activateWindow()))
     sys.exit(app.exec_())
