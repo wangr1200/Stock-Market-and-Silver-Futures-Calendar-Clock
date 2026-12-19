@@ -167,13 +167,6 @@ def _save_cfg(data):
             pass
         raise
 
-def _repo_dir():
-    search_dirs = [_base_dir(), os.path.dirname(_base_dir()), os.getcwd()]
-    for directory in search_dirs:
-        if directory and os.path.isdir(os.path.join(directory, ".git")):
-            return directory
-    return _base_dir()
-
 def safe_float(val, default=0.0):
     try:
         if val is None:
@@ -201,10 +194,7 @@ def _parse_trade_date(s):
 
 DEFAULT_AG_CONTRACT = "AG0"
 DEFAULT_AU_CONTRACT = "AU0"
-DEFAULT_AG_PRICE = 12341.0
-DEFAULT_AU_PRICE = 852.50
 DEFAULT_AG_MULTIPLIER = 15.0
-DEFAULT_AU_MULTIPLIER = 1000.0
 
 def _normalize_ag_contract(raw, default=DEFAULT_AG_CONTRACT):
     """归一化沪银合约：ag2704/AG2704 -> AG2704；非法值或主力连续 AG0 之外的脏值回退默认。"""
@@ -749,17 +739,13 @@ MEMO_ADD_QSS = (
 # 去掉渐变、彩色侧边条与发光，按钮扁平浅底。
 AR_BG     = "#111927"   # 窗口底（旧霓虹）
 AR_CARD   = "#161b22"   # 卡片底（旧霓虹）
-AR_ROW    = "#1f232b"   # 行 / 选中底
 AR_BORDER = "rgba(56,189,248,0.35)"
 AR_TEXT   = "#e2e8f0"
 AR_MUTED  = "#94a3b8"
 AR_ACCENT = "#38bdf8"
 AR_UP     = "#ef4444"   # 涨（红）
 AR_DOWN   = "#22c55e"   # 跌（绿）
-AR_HOVER  = "rgba(56,189,248,0.12)"
 AR_RADIUS = 8
-AR_MONO   = "Consolas, monospace"
-AR_SANS   = "'Microsoft YaHei', sans-serif"
 
 
 def _gcp_ensure_memo_sheet(force=False):
@@ -817,13 +803,6 @@ def save_memos_cloud(notes):
         url2 = "https://sheets.googleapis.com/v4/spreadsheets/%s/values/%s?valueInputOption=USER_ENTERED" % (sid, quote(rng2, safe="!':"))
         sess.put(url2, json={"values": [["", ""] for _ in range(old_n - n)]}, timeout=T_GCP)
     _gcp_cache_invalidate(MEMO_SHEET)
-
-def _fnum(v):
-    try:
-        return float(str(v).replace(",", "").replace("%", "").strip())
-    except Exception:
-        return None
-
 
 POS_SHEET = "最近10日持仓"
 
@@ -1013,125 +992,6 @@ def _trade_date(date, session):
         return dt.strftime("%Y%m%d")
     except Exception:
         return date
-
-
-def _contract_multiplier(contract):
-    """按合约判乘数：沪金 AU=1000 克/手，其余按沪银 AG=15 千克/手。"""
-    return DEFAULT_AU_MULTIPLIER if "AU" in str(contract or "").strip().upper() else DEFAULT_AG_MULTIPLIER
-
-
-def _consume_t(g, open_queue, close_leg, side):
-    """FIFO 用平仓腿消费对应方向开仓队列，价差×乘数×配对手数累加到组盈亏。
-
-    side=short：卖开→买平今，差价=卖开价−买平价；side=long：买开→卖平今，差价=卖平价−买开价。
-    队列已空（隔夜/底仓了结）则不配对、不计费。
-    """
-    close_remain = close_leg["lots"]
-    open_fee = 0.0
-    while open_queue and close_remain > 1e-9:
-        head = open_queue[0]
-        m = min(head["lots"], close_remain)
-        if side == "short":
-            diff = head["price"] - close_leg["price"]
-        else:
-            diff = close_leg["price"] - head["price"]
-        g["pnl"] += diff * head["mult"] * m
-        head["lots"] -= m
-        close_remain -= m
-        if close_leg["lots"] > 0:
-            open_fee += head["fee"] * (m / close_leg["lots"])
-        else:
-            open_fee += head["fee"]
-        if head["lots"] <= 1e-9:
-            open_queue.pop(0)
-        if side == "short":
-            g["paired_sell"] += m
-        else:
-            g["paired_buy"] += m
-    paired = close_leg["lots"] - close_remain
-    if paired > 1e-9:
-        g["fee"] += open_fee + close_leg["fee"]
-
-
-def _t_offset_groups(deals):
-    """按 (期货交易日, 时段) FIFO 配对做 T 腿，自算价差盈亏（不读台账平仓盈亏字段）。
-
-    deals 元组: (合约, 日期, 时段, 时刻, 买卖, 开平, 价, 手数, 手续费, 平仓盈亏)。
-    做空 T：卖开 → 买平今；做多 T：买开 → 卖平今。平昨腿（历史底仓了结）剔除；
-    平仓时对应方向开仓队列已空（隔夜/底仓了结）的腿也剔除，不计当日 T。
-    仅配对成功（配对手数>0）的时段入选，按交易日、日盘在前夜盘在后排序。
-    """
-    groups = {}
-    for d in deals:
-        try:
-            contract = str(d[0]).strip()
-            date = str(d[1]).strip()
-            session = str(d[2]).strip() or "未知"
-            trade = _trade_date(date, session)
-            direction = str(d[4]).strip()
-            oc = str(d[5]).strip()
-            price = safe_float(d[6])
-            lots = safe_float(d[7])
-            fee = safe_float(d[8])
-        except Exception:
-            continue
-        if direction not in ("买", "卖") or lots <= 0 or price <= 0:
-            continue
-        g = groups.setdefault((trade, session), {"legs": [], "short_open": [], "long_open": [],
-                                                 "pnl": 0.0, "fee": 0.0,
-                                                 "paired_sell": 0.0, "paired_buy": 0.0})
-        g["legs"].append({"contract": contract, "direction": direction, "oc": oc,
-                          "moment": str(d[3]).strip(), "price": price, "lots": lots,
-                          "fee": fee, "mult": _contract_multiplier(contract)})
-    out = []
-    for (trade, session), g in groups.items():
-        # 台账可能倒序存储，组内必须按成交时刻排序后再 FIFO 配对
-        def _leg_key(leg):
-            try:
-                hh, mm, ss = leg["moment"].split(":")
-                hh = int(hh)
-                if session == "夜盘" and hh < 3:
-                    hh += 24
-                return (hh, int(mm), int(ss))
-            except Exception:
-                return (99, 99, 99)
-        g["legs"].sort(key=_leg_key)
-        for leg in g["legs"]:
-            direction, oc = leg["direction"], leg["oc"]
-            if direction == "卖" and oc == "开":
-                g["short_open"].append(leg)
-            elif direction == "买" and oc == "开":
-                g["long_open"].append(leg)
-            elif oc == "平昨":
-                continue  # 历史底仓了结，不计当日 T
-            elif direction == "买" and oc == "平今":
-                _consume_t(g, g["short_open"], leg, "short")
-            elif direction == "卖" and oc == "平今":
-                _consume_t(g, g["long_open"], leg, "long")
-        paired = g["paired_sell"] + g["paired_buy"]
-        if paired <= 0:
-            continue
-        out.append({"trade_date": trade, "date": trade, "session": session,
-                    "sell_lots": int(g["paired_sell"]), "buy_lots": int(g["paired_buy"]),
-                    "pnl": g["pnl"], "fee": g["fee"], "net": g["pnl"] - g["fee"]})
-    out.sort(key=lambda x: (x["trade_date"], 0 if x["session"] == "日盘" else 1))
-    return out
-
-
-def _trade_day_totals(deals):
-    """按期货交易日汇总当日做 T 盈亏：取各时段 FIFO 配对组汇总（对等 T），
-    平昨/隔夜底仓了结不计入。返回 {trade_date: dict}，net = pnl − 双边费。"""
-    tot = {}
-    for g in _t_offset_groups(deals):
-        t = tot.setdefault(g["trade_date"], {"sell_lots": 0.0, "buy_lots": 0.0,
-                                             "fee": 0.0, "pnl": 0.0})
-        t["pnl"] += g["pnl"]
-        t["fee"] += g["fee"]
-        t["sell_lots"] += g["sell_lots"]
-        t["buy_lots"] += g["buy_lots"]
-    for t in tot.values():
-        t["net"] = t["pnl"] - t["fee"]
-    return tot
 
 
 def _session_lots(deals):
@@ -2697,64 +2557,6 @@ class InternationalQuoteSource(BaseQuoteSource):
 
 
 class CryptoQuoteSource(BaseQuoteSource):
-    def _parse_sina_hq_line(self, text: str):
-        if not text or '="' not in text:
-            return None
-        try:
-            rhs = text.split('="', 1)[1].rsplit('"', 1)[0]
-            vals = [v.strip() for v in rhs.split(',')]
-            if len(vals) < 6:
-                return None
-            cands_now = []
-            for idx in (8, 6, 1, 2, 3):
-                if idx < len(vals):
-                    v = safe_float(vals[idx], 0.0)
-                    if v > 100:
-                        cands_now.append(v)
-            if not cands_now:
-                return None
-            p_now = cands_now[0]
-            p_pre = 0.0
-            for idx in (3, 7):
-                if idx < len(vals):
-                    v = safe_float(vals[idx], 0.0)
-                    if idx == 7 and abs(v) > 0 and abs(v) < p_now * 0.25:
-                        p_pre = p_now - v
-                        break
-                    if v > 100 and abs(v - p_now) < p_now * 0.25:
-                        p_pre = v
-                        break
-            if p_pre <= 100:
-                p_pre = p_now
-            high_val = p_now
-            low_val = p_now
-            for idx in (5, 4):
-                if idx < len(vals):
-                    v = safe_float(vals[idx], 0.0)
-                    if v > 100 and abs(v - p_now) < p_now * 0.25:
-                        if v > high_val:
-                            high_val = v
-                        if v < low_val:
-                            low_val = v
-            if high_val < p_now:
-                high_val = p_now
-            if low_val > p_now:
-                low_val = p_now
-            chg = p_now - p_pre
-            pct = (chg / p_pre * 100.0) if p_pre > 0 else 0.0
-            return {
-                "contract": "BTCUSD",
-                "price": "%.2f" % p_now,
-                "high": "%.2f" % high_val,
-                "low": "%.2f" % low_val,
-                "change": "%+.2f" % chg,
-                "change_pct": "%+.2f%%" % pct,
-                "volume": "24H",
-                "open_interest": "0"
-            }
-        except Exception:
-            return None
-
     def get_quote(self, target_type: str, contract: str = "") -> dict:
         headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
         _proxy_url = _system_proxy()
@@ -4740,9 +4542,7 @@ class ClockWindow(QWidget):
         except Exception as e:
             log_error(e, "_save_snapshot")
 
-    # 收盘时点 -> 其后休市对比窗口(起, 止)
     # 收盘时点 -> 下一收盘时点（全程挂到下次收盘；15:00 段跨午夜到次日02:30）
-    REF_WINDOWS = {"02:30": ("02:30", "10:15"), "10:15": ("10:15", "11:30"), "11:30": ("11:30", "15:00"), "15:00": ("15:00", "02:30")}
     SLOT_START_MIN = {"02:30": 150, "10:15": 615, "11:30": 690, "15:00": 900}
     REF_SAVE_WINDOW_MIN = 3
     # 面板五时点价格快照（沪银/伦敦银）
@@ -5070,7 +4870,7 @@ class ClockWindow(QWidget):
                 # 回退：外汇现货 fx 1 分钟线收盘价（c）
                 fx_map = {"XAG": "fx_sxagusd", "XAU": "fx_sxauusd"}
                 fx_sym = fx_map.get(symbol, "fx_sxagusd")
-                fx_url = ("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20t1=/"
+                fx_url = ("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%%20t1=/"
                           "NewForexService.getMinKline?symbol=%s&scale=1&datalen=240" % fx_sym)
                 try:
                     resp = http().get(fx_url, headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
@@ -5487,18 +5287,6 @@ class ClockWindow(QWidget):
         t = row["text"]
         row["label"].setText(self._memo_html(t, row.get("ts", "")) if t else '<span style="color:%s;font-size:12px;">点此填写备忘</span>' % getattr(self, "_th_muted", AR_MUTED))
 
-    def _memo_ts_text(self, ts):
-        """录入时间缩写：今天只显示 时:分，跨天显示 月-日 时:分。"""
-        s = str(ts).strip()
-        if not s:
-            return ""
-        today = now_cn().strftime("%Y-%m-%d")
-        if s.startswith(today + " "):
-            return s[len(today) + 1:]
-        if len(s) >= 16 and s[:4].isdigit():
-            return s[5:16]
-        return s
-
     def _memo_html(self, t, ts=""):
         s = t.strip()
         head = ""
@@ -5536,12 +5324,6 @@ class ClockWindow(QWidget):
         self._relayout_memos()
         self._save_memos()
         QTimer.singleShot(0, self._fit_window_height)
-
-    def _refresh_memo_add_btn(self):
-        self.memo_add_btn.setVisible(True)
-        self.memo_add_btn.setEnabled(True)
-        self.memo_add_btn.setText("＋ 添加备忘")
-        self.memo_add_btn.setStyleSheet(MEMO_ADD_QSS)
 
     def _fit_window_height(self):
         """备忘条数变化后重算窗口高度，避免卡片被挤压或下面内容被截。"""
@@ -5761,44 +5543,7 @@ class ClockWindow(QWidget):
 
     def update_silver_board_ui(self):
         d_ag = self.silver_data
-        d_au = self.gold_data
-        d_xau = getattr(self, 'xau_data', {"price": "3958.38", "high": "3975.00", "low": "3942.00", "change": "-29.21", "change_pct": "-0.74%"})
         d_xag = getattr(self, 'xag_data', {"price": "51.460", "high": "51.850", "low": "51.120", "change": "-0.190", "change_pct": "-0.37%"})
-        d_iau = getattr(self, 'iau_data', {"price": "74.870", "high": "75.200", "low": "74.500", "change": "-0.540", "change_pct": "-0.72%"})
-        d_slv = getattr(self, 'slv_data', {"price": "46.650", "high": "47.000", "low": "46.300", "change": "-0.185", "change_pct": "-0.39%"})
-        d_btc = getattr(self, 'btc_data', {"price": "--", "high": "--", "low": "--", "change": "+0.00", "change_pct": "+0.00%"})
-        
-        ag_chg = safe_float(d_ag.get('change', 0))
-        au_chg = safe_float(d_au.get('change', 0))
-        xau_chg = safe_float(d_xau.get('change', 0))
-        xag_chg = safe_float(d_xag.get('change', 0))
-        iau_chg = safe_float(d_iau.get('change', 0))
-        slv_chg = safe_float(d_slv.get('change', 0))
-        btc_chg = safe_float(d_btc.get('change', 0))
-
-        # 休市判定：非交易时段把期货/外盘/ETF 的涨跌列置灰；BTC 7×24 恒实时
-        def _us_market_live(now):
-            # 美股常规盘（美东 09:30–16:00），按美东本地时段判断，自动适配夏令/冬令；失败回退固定窗口
-            try:
-                ny = now.astimezone(ZoneInfo("America/New_York"))
-                if ny.weekday() >= 5:
-                    return False
-                mins = ny.hour * 60 + ny.minute
-                return 9 * 60 + 30 <= mins < 16 * 60
-            except Exception:
-                hm = now.hour * 60 + now.minute
-                return now.weekday() < 5 and (hm >= 21 * 60 + 30 or hm < 5 * 60)
-
-        try:
-            _now3 = now_cn()
-            _wd3 = _now3.weekday()
-            _fut_live = bool(self.get_market_countdown(_now3, "AG")[0])
-            _intl_live = _wd3 < 5  # 伦敦现货：周末休市，周内近 24 小时交易
-            _us_live = _us_market_live(_now3)
-            _live_map = {"AG": _fut_live, "AU": _fut_live, "XAG": _intl_live, "XAU": _intl_live,
-                         "IAU": _us_live, "SLV": _us_live, "BTC": True}
-        except Exception:
-            _live_map = {}
 
         # 伦敦金/银相对上一收盘时点基准的涨跌（仅休市窗口）
         try:
@@ -5835,22 +5580,11 @@ class ClockWindow(QWidget):
 
         ag_ref = _ref_calc(getattr(self, "ag_refs", {}), d_ag)
         xag_ref = _ref_calc(getattr(self, "xag_refs", {}), d_xag)
-        au_ref = _ref_calc(getattr(self, "au_refs", {}), d_au)
-        xau_ref = _ref_calc(getattr(self, "xau_refs", {}), d_xau)
-        btc_ref = _ref_calc(getattr(self, "btc_refs", {}), d_btc)
 
         _bg = (self.current_bg_color or "").lower()
         _bd = "#dce1e9" if _bg == "#f3f5f8" else ("#33363c" if _bg == "#16181c" else "#1f232b")
         _t = getattr(self, "_th_text", AR_TEXT)
         _m = getattr(self, "_th_muted", AR_MUTED)
-        GRAY = _m
-        ag_color = GRAY if not _live_map.get("AG", True) else (AR_UP if ag_chg >= 0 else AR_DOWN)
-        au_color = GRAY if not _live_map.get("AU", True) else (AR_UP if au_chg >= 0 else AR_DOWN)
-        xau_color = GRAY if not _live_map.get("XAU", True) else (AR_UP if xau_chg >= 0 else AR_DOWN)
-        xag_color = GRAY if not _live_map.get("XAG", True) else (AR_UP if xag_chg >= 0 else AR_DOWN)
-        iau_color = GRAY if not _live_map.get("IAU", True) else (AR_UP if iau_chg >= 0 else AR_DOWN)
-        slv_color = GRAY if not _live_map.get("SLV", True) else (AR_UP if slv_chg >= 0 else AR_DOWN)
-        btc_color = AR_UP if btc_chg >= 0 else AR_DOWN
 
         def _dec_of(d_obj):
             p = str(d_obj.get("price", "") or "")
@@ -5919,24 +5653,6 @@ class ClockWindow(QWidget):
         def _snap_row(refs, d_obj, has_top_border=True):
             dec = _dec_of(d_obj)
             return f'<tr>{_snap_cells(refs, dec, has_top_border)}</tr>'
-
-        def _chg_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True):
-            b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
-            chg_txt = str(d_obj.get("change", "--"))
-            pct_txt = str(d_obj.get("change_pct", "--"))
-            a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            a_c = f'style="color: {pct_color}; text-decoration: none;" href="quote:{sym_key}"'
-            price_txt = str(d_obj.get("price", "--"))
-            blank = f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {_m}; padding: 5px 5px; white-space: nowrap; {b_style}"></td>'
-            return (
-                '<tr>'
-                f'<td width="22%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
-                f'<td width="13%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
-                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{chg_txt}</a></td>'
-                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a></td>'
-                f'{blank}{blank}{blank}</tr>'
-            )
 
         _slot_heads = "".join(
             f'<td width="20%" align="center" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 2px 5px 2px; border-bottom: 1px solid {_bd};">{s}</td>'
@@ -6199,8 +5915,6 @@ class ClockWindow(QWidget):
             self.time_holiday_card.setStyleSheet(black_card)
             self.silver_board.setStyleSheet("QLabel { background-color: #161618; border-radius: 8px; padding: 4px 4px; border: 1px solid rgba(255,255,255,0.08); }")
             self.status_card.setStyleSheet(black_card)
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet(black_card)
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet("QLabel { background-color: #161618; border-radius: 8px; padding: 4px 6px; border: 1px solid rgba(255,255,255,0.08); }")
             btn_black = "QPushButton { background:#1c1c1f; border:1px solid rgba(255,255,255,0.10); border-radius:5px; font-size:12px; font-weight:bold; color:#e5e5e7; } QPushButton:hover { background:rgba(229,72,77,0.12); border-color:rgba(229,72,77,0.45); color:#e5484d; }"
@@ -6227,8 +5941,6 @@ class ClockWindow(QWidget):
             self.time_holiday_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.55); border-top: 1px solid rgba(56, 189, 248, 0.90); }" % neon_card_bg)
             self.silver_board.setStyleSheet("QLabel { background: %s; border-radius: 6px; padding: 4px; border: 1px solid rgba(52, 211, 153, 0.45); border-left: 2px solid rgba(56, 189, 248, 0.85); }" % neon_card_bg)
             self.status_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45); border-left: 2px solid rgba(244, 63, 94, 0.85); }" % neon_card_bg)
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet("QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(250, 204, 21, 0.55); border-right: 2px solid rgba(52, 211, 153, 0.75); }" % neon_card_bg)
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet("QLabel { background: %s; border-radius: 6px; padding: 4px 6px; border: 1px solid rgba(56, 189, 248, 0.45); border-bottom: 1px solid rgba(192, 132, 252, 0.75); }" % neon_card_bg)
             if hasattr(self, "visor_glow"):
@@ -6244,10 +5956,6 @@ class ClockWindow(QWidget):
             self.status_card.setStyleSheet(
                 "QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.32); border-left: 2px solid rgba(239, 68, 68, 0.75); }" % armor_grad
             )
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet(
-                    "QWidget { background: %s; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.45); border-right: 2px solid rgba(239, 68, 68, 0.75); }" % armor_grad
-                )
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet(
                     "QLabel { background: %s; border-radius: 6px; padding: 4px 6px; border: 1px solid rgba(148, 163, 184, 0.32); border-bottom: 1px solid rgba(56, 189, 248, 0.55); }" % armor_grad
@@ -6266,8 +5974,6 @@ class ClockWindow(QWidget):
             self.time_holiday_card.setStyleSheet(dark_card)
             self.silver_board.setStyleSheet("QLabel { background-color: #23262b; border-radius: 8px; padding: 4px 4px; border: 1px solid #33363c; }")
             self.status_card.setStyleSheet(dark_card)
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet(dark_card)
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet("QLabel { background-color: #23262b; border-radius: 8px; padding: 4px 6px; border: 1px solid #33363c; }")
             btn_tx = "QPushButton { background:#2f3540; border:1px solid #3d424b; border-radius:5px; font-size:12px; font-weight:bold; color:#e5e7eb; } QPushButton:hover { background:rgba(229,72,77,0.14); border-color:rgba(229,72,77,0.45); color:#e5484d; }"
@@ -6292,8 +5998,6 @@ class ClockWindow(QWidget):
             self.time_holiday_card.setStyleSheet(light_card)
             self.silver_board.setStyleSheet("QLabel { background-color: #ffffff; border-radius: 8px; padding: 4px 4px; border: 1px solid #dce1e9; }")
             self.status_card.setStyleSheet(light_card)
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet(light_card)
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet("QLabel { background-color: #ffffff; border-radius: 8px; padding: 4px 6px; border: 1px solid #dce1e9; }")
             btn_light = "QPushButton { background:#dbe7f5; border:1px solid #c3d6ee; border-radius:5px; font-size:12px; font-weight:bold; color:#1e4fa3; } QPushButton:hover { background:#1e4fa3; border-color:#1e4fa3; color:#ffffff; }"
@@ -6317,8 +6021,6 @@ class ClockWindow(QWidget):
             self.time_holiday_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
             self.silver_board.setStyleSheet("QLabel { background-color: %s; border-radius: 8px; padding: 4px 4px; border: 1px solid rgba(52, 211, 153, 0.35); }" % card_bg)
             self.status_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
-            if hasattr(self, "compact_pnl_card"):
-                self.compact_pnl_card.setStyleSheet("QWidget { background-color: %s; border-radius: 8px; border: 1px solid rgba(250, 204, 21, 0.40); }" % card_bg)
             if hasattr(self, "macro_board"):
                 self.macro_board.setStyleSheet("QLabel { background-color: %s; border-radius: 8px; padding: 4px 6px; border: 1px solid rgba(56, 189, 248, 0.35); }" % card_bg)
             if hasattr(self, "visor_glow"):
