@@ -5626,14 +5626,19 @@ class ClockWindow(QWidget):
                 now_min = int(_hhmm[:2]) * 60 + int(_hhmm[3:5]) if _hhmm else 999
             except Exception:
                 now_min = 999
+            # 先解析各槽位原始有效快照价（缺失记 None，不做前向填充），供环比基准使用
+            raw = []
             for s in self.SNAP_SLOTS:
-                price = None
+                p = None
                 cur = (refs or {}).get(s)
                 try:
                     if cur and cur.get("price") and self._ref_date_fresh(s, cur, _day, _prev, _hhmm):
-                        price = float(cur["price"])
+                        p = float(cur["price"])
                 except Exception:
-                    price = None
+                    p = None
+                raw.append(p)
+            for i, s in enumerate(self.SNAP_SLOTS):
+                price = raw[i]
                 if price is not None:
                     last = price
                 else:
@@ -5644,7 +5649,18 @@ class ClockWindow(QWidget):
                 if price is None:
                     txt, cl = "--", _m
                 else:
-                    txt, cl = f"{price:.{dec}f}", _t
+                    txt = f"{price:.{dec}f}"
+                    # 相邻时点环比：02:30 对上一交易日 21:00，其余依次对上一时点；涨红跌绿，平/无基准原色
+                    base = raw[(i - 1) % len(self.SNAP_SLOTS)]
+                    if base and base > 0:
+                        if price > base:
+                            cl = AR_UP
+                        elif price < base:
+                            cl = AR_DOWN
+                        else:
+                            cl = _t
+                    else:
+                        cl = _t
                 cells.append(
                     f'<td width="20%" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 2px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a></td>'
                 )
