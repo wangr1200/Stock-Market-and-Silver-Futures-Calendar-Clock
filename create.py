@@ -4920,8 +4920,34 @@ class ClockWindow(QWidget):
                         best = c
                 return best
             else:
-                # 外盘基准与弹窗分时同口径：优先取外汇现货 fx 1 分钟线收盘价（c），
-                # 取不到再回退全球期货分时，避免源失效导致基准缺失。
+                # 外盘基准与弹窗/用户看图同口径：优先全球期货现货全天分时（XAG/XAU），
+                # 覆盖全天且报价与现货白银图一致；取不到再回退外汇现货 fx 1 分钟线收盘。
+                url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%%20_%s=/GlobalFuturesService.getGlobalFuturesMinLine?symbol=%s" % (symbol, symbol))
+                try:
+                    resp = http().get(url, headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
+                    m = re.search(r"\((\{.*\})\)", resp.text, re.S)
+                    if m:
+                        obj = json.loads(m.group(1))
+                        rows = obj.get("minLine_1d") or []
+                        best = 0.0
+                        for row in rows:
+                            if len(row) >= 10:
+                                t, p = row[4], row[1]
+                            elif len(row) >= 6:
+                                t, p = row[0], row[1]
+                            else:
+                                continue
+                            t = str(t)
+                            p = safe_float(p, 0.0)
+                            if t == slot:
+                                return p
+                            if t < slot:
+                                best = p
+                        if best > 0:
+                            return best
+                except Exception:
+                    pass
+                # 回退：外汇现货 fx 1 分钟线收盘价（c）
                 fx_map = {"XAG": "fx_sxagusd", "XAU": "fx_sxauusd"}
                 fx_sym = fx_map.get(symbol, "fx_sxagusd")
                 fx_url = ("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20t1=/"
@@ -4945,29 +4971,7 @@ class ClockWindow(QWidget):
                             return best
                 except Exception:
                     pass
-                # 回退：全球期货分时
-                url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%%20_%s=/GlobalFuturesService.getGlobalFuturesMinLine?symbol=%s" % (symbol, symbol))
-                resp = http().get(url, headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
-                m = re.search(r"\((\{.*\})\)", resp.text, re.S)
-                if not m:
-                    return 0.0
-                obj = json.loads(m.group(1))
-                rows = obj.get("minLine_1d") or []
-                best = 0.0
-                for row in rows:
-                    if len(row) >= 10:
-                        t, p = row[4], row[1]
-                    elif len(row) >= 6:
-                        t, p = row[0], row[1]
-                    else:
-                        continue
-                    t = str(t)
-                    p = safe_float(p, 0.0)
-                    if t == slot:
-                        return p
-                    if t < slot:
-                        best = p
-                return best
+                return 0.0
         except Exception:
             return 0.0
 
@@ -5706,22 +5710,32 @@ class ClockWindow(QWidget):
                 pass
             return "--"
 
-        def _snap_row(sym_key, label_txt, d_obj, refs, has_top_border=True):
+        def _main_row(sym_key, label_txt, d_obj, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
-            dec = _dec_of(d_obj)
             price_txt = str(d_obj.get("price", "--"))
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
             a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            snap_cells = "".join(
-                f'<td width="13%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{_snap_txt(refs, s, dec)}</a></td>'
-                for s in self.SNAP_SLOTS
-            )
             return (
                 '<tr>'
-                f'<td width="22%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 5px 4px 5px 4px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
-                f'<td width="13%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 5px 5px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
-                f'{snap_cells}</tr>'
+                f'<td width="34%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 6px 4px 6px 6px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
+                f'<td width="26%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 6px 6px 6px 4px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
+                f'<td width="40%"></td></tr>'
             )
+
+        def _snap_cells(refs, dec, has_top_border=True):
+            b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            cells = []
+            for s in self.SNAP_SLOTS:
+                txt = _snap_txt(refs, s, dec)
+                cl = _m if txt == "--" else _t
+                cells.append(
+                    f'<td width="20%" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 2px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a></td>'
+                )
+            return "".join(cells)
+
+        def _snap_row(refs, d_obj, has_top_border=True):
+            dec = _dec_of(d_obj)
+            return f'<tr>{_snap_cells(refs, dec, has_top_border)}</tr>'
 
         def _chg_row(sym_key, label_txt, d_obj, pct_color, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
@@ -5742,28 +5756,33 @@ class ClockWindow(QWidget):
             )
 
         _slot_heads = "".join(
-            f'<td width="13%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">{s}</td>'
+            f'<td width="20%" align="center" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 2px 5px 2px; border-bottom: 1px solid {_bd};">{s}</td>'
             for s in self.SNAP_SLOTS
         )
-        header_row = (
+        main_header = (
             '<tr>'
-            f'<td width="22%" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 4px 4px 4px; border-bottom: 1px solid {_bd};">标的装甲列</td>'
-            f'<td width="13%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 2px 5px 4px 5px; border-bottom: 1px solid {_bd};">最新价</td>'
-            f'{_slot_heads}</tr>'
+            f'<td width="34%" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 6px 5px 6px; border-bottom: 1px solid {_bd};">标的装甲列</td>'
+            f'<td width="26%" align="right" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 6px 5px 4px; border-bottom: 1px solid {_bd};">最新价</td>'
+            '<td width="40%"></td></tr>'
+        )
+        main_rows = (
+            main_header +
+            _main_row("AG", f"沪银 ({self.ag_contract})", d_ag, False) +
+            _main_row("XAG", "伦敦银现 (AGUSDO)", d_xag, True) +
+            '<tr><td height="6" colspan="3"></td></tr>'
         )
 
-        rows = (
-            header_row +
-            _snap_row("AG", f"沪银 ({self.ag_contract})", d_ag, getattr(self, "ag_refs", {}), False) +
-            _snap_row("XAG", "伦敦银现 (AGUSDO)", d_xag, getattr(self, "xag_refs", {}), True) +
-            _chg_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
-            _chg_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True)
+        snap_header = f'<tr>{_slot_heads}</tr>'
+        snap_rows = (
+            snap_header +
+            _snap_row(getattr(self, "ag_refs", {}), d_ag, False) +
+            _snap_row(getattr(self, "xag_refs", {}), d_xag, True)
         )
 
+        _tbl = ('width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.25;"')
         html_text = (
-            '<table width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.2;">'
-            f'{rows}'
-            '</table>'
+            f'<table {_tbl}>{main_rows}</table>'
+            f'<table {_tbl}>{snap_rows}</table>'
         )
         self.silver_board.setText(html_text)
 
