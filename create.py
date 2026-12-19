@@ -4874,6 +4874,26 @@ class ClockWindow(QWidget):
                         return safe_float(row.get("c", 0), 0.0)
                 return 0.0
             else:
+                # 外盘基准与弹窗分时同口径：优先取外汇现货 fx 1 分钟线收盘价（c），
+                # 取不到再回退全球期货分时，避免源失效导致基准缺失。
+                fx_map = {"XAG": "fx_sxagusd", "XAU": "fx_sxauusd"}
+                fx_sym = fx_map.get(symbol, "fx_sxagusd")
+                fx_url = ("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20t1=/"
+                          "NewForexService.getMinKline?symbol=%s&scale=1&datalen=240" % fx_sym)
+                try:
+                    resp = http().get(fx_url, headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
+                    if "(" in resp.text:
+                        body = resp.text.split("(", 1)[1].rsplit(")", 1)[0]
+                        parsed = json.loads(body)
+                        arr = parsed.get("result", {}).get("data", []) if isinstance(parsed, dict) else parsed
+                        for row in (arr or []):
+                            if isinstance(row, dict):
+                                t = str(row.get("d", ""))
+                                if t[11:16] == slot:
+                                    return safe_float(row.get("c", 0), 0.0)
+                except Exception:
+                    pass
+                # 回退：全球期货分时
                 url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%%20_%s=/GlobalFuturesService.getGlobalFuturesMinLine?symbol=%s" % (symbol, symbol))
                 resp = http().get(url, headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
                 m = re.search(r"\((\{.*\})\)", resp.text, re.S)
