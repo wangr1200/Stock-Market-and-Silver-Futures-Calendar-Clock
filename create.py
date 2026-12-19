@@ -5644,9 +5644,6 @@ class ClockWindow(QWidget):
             header_row +
             _make_row("AG", f"沪银 ({self.ag_contract})", d_ag, ag_color, False, ag_ref) +
             _make_row("XAG", "伦敦银现 (AGUSDO)", d_xag, xag_color, True, xag_ref) +
-            _make_row("AU", f"沪金主力 ({self.au_contract})", d_au, au_color, True, au_ref) +
-            _make_row("XAU", "伦敦金 (XAUUSD)", d_xau, xau_color, True, xau_ref) +
-            _make_row("IAU", "IAU (LBMA黄金ETF)", d_iau, iau_color, True) +
             _make_row("SLV", "SLV (LBMA白银ETF)", d_slv, slv_color, True) +
             _make_row("BTC", "比特币 (BTCUSD)", d_btc, btc_color, True, btc_ref)
         )
