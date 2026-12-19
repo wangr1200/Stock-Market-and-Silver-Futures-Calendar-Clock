@@ -1,0 +1,32 @@
+name: snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 北京时间五时点（UTC = 北京 -8）：02:30 / 09:00 / 11:30 / 15:00 / 21:00
+    - cron: "30 18 * * *"
+    - cron: "0 1 * * *"
+    - cron: "30 3 * * *"
+    - cron: "0 7 * * *"
+    - cron: "0 13 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: fetch snapshot
+        run: python scripts/fetch_snapshot.py
+      - name: commit & push
+        run: |
+          git config user.name "wangr1200"
+          git config user.email "pascher2024@gmail.com"
+          git add data/snapshots.csv
+          git commit -m "chore: external spot snapshot" || echo "no change"
+          git push
