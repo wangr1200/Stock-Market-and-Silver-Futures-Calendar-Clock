@@ -5574,9 +5574,10 @@ class ClockWindow(QWidget):
                         _dec = len(_pstr.split(".")[1]) if "." in _pstr else 2
                         _base_s = f"{_base:.{_dec}f}"
                         _color = AR_UP if _rpct >= 0 else AR_DOWN
+                        _rsign = "+" if _rpct >= 0 else ""
                         res.update(valid=True, base=_base, cur=_cur, diff=_cur - _base, rpct=_rpct,
                                    slot=_slot, base_s=_base_s, dec=_dec, color=_color,
-                                   note=f"基准{_slot} {_base_s}", note_color=AR_MUTED)
+                                   note=f"较{_slot}({_base_s}) {_rsign}{_rpct:.2f}%", note_color=_color)
             except Exception:
                 pass
             return res
