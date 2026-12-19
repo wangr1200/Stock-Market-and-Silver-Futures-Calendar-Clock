@@ -4848,7 +4848,7 @@ class ClockWindow(QWidget):
         self._spawn_aux("refs:cloud", worker, ())
 
     def _maybe_sync_refs_cloud(self, now):
-        """运行中每隔 10 分钟从云端收盘基准表回填本地缺失/过期基准（开机已拉过一次）。"""
+        """运行中每隔 10 分钟从云端收盘基准表 + 仓库快照 CSV 回填本地缺失/过期基准（开机已拉过一次）。"""
         last = getattr(self, "_ref_cloud_sync_last", 0)
         if now.timestamp() - last < 600:
             return
@@ -4856,7 +4856,44 @@ class ClockWindow(QWidget):
         try:
             self._sync_refs_from_sheet()
         except Exception as e:
-            log_error(e, "_maybe_sync_refs_cloud")
+            log_error(e, "_sync_refs_from_sheet")
+        try:
+            self._sync_snapshot_csv()
+        except Exception as e:
+            log_error(e, "_sync_snapshot_csv")
+
+    def _sync_snapshot_csv(self):
+        """从 GitHub 仓库快照 CSV 回填五时点缺失价格（Actions 远程到点落盘，本地只读回填）。"""
+        import csv as _csv
+        import io as _io
+        try:
+            url = ("https://raw.githubusercontent.com/wangr1200/"
+                   "Stock-Market-and-Silver-Futures-Calendar-Clock/main/data/snapshots.csv")
+            resp = http().get(url, headers=_SINA_HEADERS, timeout=10)
+            if resp.status_code != 200:
+                return
+            now = now_cn()
+            day = now.strftime("%Y-%m-%d")
+            prev = (now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            hhmm = now.strftime("%H:%M")
+            refs_map = {"XAG": self.xag_refs, "XAU": self.xau_refs}
+            for row in _csv.reader(_io.StringIO(resp.text)):
+                if len(row) < 4:
+                    continue
+                d, slot, sym, price_s = row[0].strip(), row[1].strip(), row[2].strip(), row[3].strip()
+                refs = refs_map.get(sym)
+                if refs is None or d not in (day, prev):
+                    continue
+                price = safe_float(price_s, 0.0)
+                if price <= 0:
+                    continue
+                with self._refs_lock:
+                    cur = refs.get(slot)
+                    if self._ref_date_fresh(slot, cur, day, prev, hhmm):
+                        continue
+                    refs[slot] = {"date": d, "price": price}
+        except Exception as e:
+            log_error(e, "_sync_snapshot_csv")
 
     def _fetch_slot_close(self, kind, symbol, slot, day):
         """从新浪当日分钟线(期货)或分时(外盘)取 slot 时点收盘价；取不到返回 0。"""
