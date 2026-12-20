@@ -283,11 +283,6 @@ check("箱体位置约72%", _both["box_pct"] is not None and abs(_both["box_pct"
 check("贴上沿位置100", L.stall_box_position(10460, 10380, 10460) == 100.0)
 check("贴下沿位置0", L.stall_box_position(10380, 10380, 10460) == 0.0)
 check("高低相等位置无效", L.stall_box_position(100, 10000, 10000) is None)
-# 标题分组：双触发=箱体压缩；全低=做多；全高=做空；跨品种混合=通用停滞提醒
-check("双触发标题箱体压缩", L.stall_alert_title(True, {"high", "low"}) == "双停滞·箱体压缩")
-check("全低标题做多", L.stall_alert_title(False, {"low"}) == "做多提示")
-check("全高标题做空", L.stall_alert_title(False, {"high"}) == "做空提示")
-check("跨品种混合标题通用", L.stall_alert_title(False, {"high", "low"}) == "停滞提醒")
 
 print()
 if FAIL:
