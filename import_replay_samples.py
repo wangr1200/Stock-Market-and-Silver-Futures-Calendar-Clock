@@ -53,8 +53,9 @@ def main():
         except Exception:
             records = []
 
+    # 跨周期同时刻同方向视为同一事件：15min/60min 不重复计入
     existing = {
-        (str(r.get("source") or "").removeprefix("replay:"), str(r.get("dt") or ""), str(r.get("direction")))
+        (str(r.get("dt") or ""), str(r.get("direction")))
         for r in records if isinstance(r, dict)
     }
 
@@ -68,7 +69,7 @@ def main():
             continue
         source = s.get("source")
         dt = s.get("dt")
-        key = (str(source), str(dt), str(direction))
+        key = (str(dt), str(direction))
         if key in existing:
             skipped += 1
             continue

@@ -102,7 +102,7 @@ python create.py        # 或 run.bat
 
 **顺势 / 逆势标注依据**：15 分钟数据回测，做空顺势 30 分钟胜率 78%，逆势做多胜率 29%；逆势信号单独降一档并在复盘分组中单独统计胜率与兑现率。
 
-**回放样本并入**：`data/replay_samples.json`（历史 15/60 分钟 CSV 按现有规则回放生成）由 `import_replay_samples.py` 幂等导入 `stall_log.json`，记录标 `source=replay:*`、`trade_key=replay`，实盘回填判跨日跳过、不被覆盖。导入时从 CSV 重算触发前 2h 窗口高低点与 4h 后价格，结局标签复用 `stall_resolve_tag`，标签只用触发之后 K 线，无前视。局限：回放样本方向按顺趋势选取，全部记顺势，暂无逆势/震荡样本；历史 CSV 只有 OHLC，缺成交量、持仓、外盘涨跌特征；样本期以下跌段为主，胜率存在行情阶段偏向，需实盘样本积累后复核。
+**回放样本并入**：`data/replay_samples.json`（历史 15/60 分钟 CSV 按现有规则回放生成）由 `import_replay_samples.py` 幂等导入 `stall_log.json`，记录标 `source=replay:*`、`trade_key=replay`，实盘回填判跨日跳过、不被覆盖。去重口径：同一时刻同方向在 15min/60min 跨周期重复出现的视为同一事件，只保留一条；按 `dt+direction` 幂等判重。导入时从 CSV 重算触发前 2h 窗口高低点与 4h 后价格，结局标签复用 `stall_resolve_tag`，标签只用触发之后 K 线，无前视。局限：回放样本方向按顺趋势选取，全部记顺势，暂无逆势/震荡样本；历史 CSV 只有 OHLC，缺成交量、持仓、外盘涨跌特征；样本期以下跌段为主，胜率存在行情阶段偏向，需实盘样本积累后复核。
 
 ## 📱 手机版
 
