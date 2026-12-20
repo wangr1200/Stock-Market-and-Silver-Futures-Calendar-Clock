@@ -642,19 +642,34 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
             return None
         return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
 
-    # 结构：前后半段中位数对比（中位数平滑，抗单根插针）；做空看价格整体下移，做多看上移
+    def _rep_high(xs):
+        """段内代表高点：次高值，剔除单根插针离群；不足两点回退单点极值。"""
+        s = sorted(xs, reverse=True)
+        return s[1] if len(s) >= 2 else s[0]
+
+    def _rep_low(xs):
+        """段内代表低点：次低值，剔除单根插针离群；不足两点回退单点极值。"""
+        s = sorted(xs)
+        return s[1] if len(s) >= 2 else s[0]
+
+    # 结构：高低点逐级下移/上移（LH/HL 极值形态），代表值取次高/次低抗插针
     mid = t0 + span / 2.0
     first = [pr for t, pr in pts if t <= mid]
     second = [pr for t, pr in pts if t > mid]
     if first and second:
-        mf, ms = _median(first), _median(second)
-        if direction == "short" and ms < mf:
-            score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构LH")
-        elif direction == "long" and ms > mf:
-            score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构HL")
+        if direction == "short":
+            h1, h2 = _rep_high(first), _rep_high(second)
+            if h2 < h1:
+                score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构LH")
+            else:
+                reasons.append("结构未配合")
         else:
-            reasons.append("结构未配合")
-    # 趋势重心：首尾三分之一中位数（抗极端价带偏）
+            l1, l2 = _rep_low(first), _rep_low(second)
+            if l2 > l1:
+                score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构HL")
+            else:
+                reasons.append("结构未配合")
+    # 趋势重心：首尾三分之一中位数漂移，独立于结构形态；顺向/逆向对称 ±2
     head = [pr for t, pr in pts if t <= t0 + span / 3.0]
     tail = [pr for t, pr in pts if t >= t0 + span * 2.0 / 3.0]
     if head and tail:
@@ -666,7 +681,7 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
                 score += STALL_WEIGHT_GRAVITY; gravity_ok = True
                 reasons.append("重心下移" if direction == "short" else "重心上移")
             else:
-                score -= 1
+                score -= STALL_WEIGHT_GRAVITY
                 reasons.append("重心逆向")
     # 位置：回撤/反弹幅度
     pct = (st or {}).get("high_pct" if direction == "short" else "low_pct")

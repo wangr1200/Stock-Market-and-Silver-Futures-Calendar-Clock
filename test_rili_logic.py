@@ -344,6 +344,20 @@ _pin_st = {"high_price": 10028, "low_price": 9900, "high_pct": 0.2, "low_pct": 0
 _pin = L.stall_grade(_pinl, _pin_st, "long")
 check("插针不否定做多结构", "结构HL" in _pin["reasons"])
 
+# 结构与重心分离：高点逐级下移(LH)但价位重心持平 -> 只算结构，不重复计重心
+_lh = [(0, 10450), (1200, 10500), (2400, 10440), (3600, 10490),
+       (4800, 10450), (6000, 10470), (7200, 10440)]
+_lh_st = {"high_price": 10500, "low_price": 10440, "high_pct": 0.5, "low_pct": 0.1}
+_lhg = L.stall_grade(_lh, _lh_st, "short")
+check("LH命中且重心中性", "结构LH" in _lhg["reasons"]
+      and "重心下移" not in _lhg["reasons"] and "重心逆向" not in _lhg["reasons"])
+# 重心逆向对称扣 2 分：结构未配合 + 重心 -2 + 回撤/区间各 +1 = 0
+_grav = [(0, 10360), (1200, 10370), (2400, 10365), (3600, 10380),
+         (4800, 10390), (6000, 10400), (7200, 10410)]
+_grav_st = {"high_price": 10410, "low_price": 10360, "high_pct": 0.5, "low_pct": 0.1}
+_gravg = L.stall_grade(_grav, _grav_st, "short")
+check("重心逆向扣2分", "重心逆向" in _gravg["reasons"] and _gravg["score"] == 0)
+
 # ---- 关键位/外盘共振 ----
 _kl = L.stall_grade(_ls, _lst, "long", key_levels=[10005])
 check("关键位附近加分", "关键位附近" in _kl["reasons"])
