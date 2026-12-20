@@ -5750,8 +5750,8 @@ class ClockWindow(QWidget):
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.write(text)
                 os.replace(tmp, path)
-        except Exception:
-            pass
+        except Exception as e:
+            log_error(e, "stall_review_save")
 
     def _stall_weekly_refresh(self):
         """每周一首次启动生成 stall_weekly.txt；非周一不重算，同一周不重复写。"""
@@ -5779,8 +5779,8 @@ class ClockWindow(QWidget):
                 os.replace(tmp, path)
             with open(flag_path, "w", encoding="utf-8") as f:
                 json.dump({"week_start": rep["week_start"]}, f, ensure_ascii=False)
-        except Exception:
-            pass
+        except Exception as e:
+            log_error(e, "stall_weekly_save")
 
     def _check_stall_alerts(self, now):
         try:
@@ -6007,8 +6007,8 @@ class ClockWindow(QWidget):
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(self._stall_popup, f, ensure_ascii=False)
                 os.replace(tmp, path)
-        except Exception:
-            pass
+        except Exception as e:
+            log_error(e, "stall_popup_save")
 
     def _stall_popup_bump(self):
         """一次停滞信号弹窗计数 +1 并落盘；返回当前累计 dict。"""
