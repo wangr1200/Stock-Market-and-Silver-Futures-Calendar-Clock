@@ -491,6 +491,68 @@ check("缩量逆向不加分", "缩量逆向" in _grav_volg["reasons"] and "缩�
 _exp_g = L.stall_grade(_grav, _grav_st, "short", vol_series=_grav_vol)
 check("放量逆向扣分", "放量逆向" in _exp_g["reasons"] and _exp_g["score"] < _gravg["score"])
 
+# ---- 宏观事件预警：30分钟内重磅数据命中并打乱理由；无数据注明；降一档 ----
+_now = datetime.datetime(2026, 12, 20, 10, 0)
+_evs = [
+    {"name": "美国CPI数据公布", "short": "美国CPI", "time": datetime.datetime(2026, 12, 20, 10, 20)},
+    {"name": "美国非农就业报告 (NFP)", "short": "非农NFP", "time": datetime.datetime(2026, 12, 20, 12, 0)},
+    {"name": "欧元区ZEW景气指数", "short": "ZEW", "time": datetime.datetime(2026, 12, 20, 10, 10)},
+]
+_ma = L.stall_macro_alert(_evs, _now)
+check("宏观30分钟内命中", _ma["hit"] and "CPI" in _ma["label"])
+check("宏观打乱理由", "信号易被打乱" in _ma["reason"])
+check("宏观无数据注明", L.stall_macro_alert([], _now)["reason"] == "宏观日历无数据")
+check("宏观窗外不命中", not L.stall_macro_alert(_evs, datetime.datetime(2026, 12, 20, 9, 0))["hit"])
+check("宏观降档A→B", L.stall_downgrade("A") == "B")
+check("宏观降档B→C", L.stall_downgrade("B") == "C")
+check("宏观降档C不变", L.stall_downgrade("C") == "C")
+
+# ---- 时段标注：夜盘/上午/下午/其他 ----
+check("夜盘晚段", L.stall_session_label(datetime.datetime(2026, 12, 20, 21, 30)) == "夜盘")
+check("夜盘凌晨", L.stall_session_label(datetime.datetime(2026, 12, 21, 1, 0)) == "夜盘")
+check("上午段", L.stall_session_label(datetime.datetime(2026, 12, 20, 10, 0)) == "上午")
+check("下午段", L.stall_session_label(datetime.datetime(2026, 12, 20, 14, 0)) == "下午")
+check("休市归其他", L.stall_session_label(datetime.datetime(2026, 12, 20, 12, 0)) == "其他")
+
+# ---- 持仓关联：同向/反向/无持仓/读不到 ----
+check("持仓同向多单", L.stall_position_note("long", {"lots": 2, "is_long": True}) == "已持有多单")
+check("持仓反向多信号", L.stall_position_note("long", {"lots": 2, "is_long": False}) == "与当前持仓反向")
+check("持仓同向空单", L.stall_position_note("short", {"lots": 2, "is_long": False}) == "已持有空单")
+check("持仓反向空信号", L.stall_position_note("short", {"lots": 2, "is_long": True}) == "与当前持仓反向")
+check("无持仓不标注", L.stall_position_note("long", {"lots": 0, "is_long": True}) is None)
+check("持仓读不到不报错", L.stall_position_note("long", None) is None)
+
+# ---- 重复提醒：首次放行；满2h再弹一次；第三次不再；突破重置 ----
+_r1 = L.stall_repeat_check({}, "long", 1000)
+check("首次放行", _r1["allow"] and not _r1["repeated"])
+_r2 = L.stall_repeat_check(_r1["state"], "long", 1000 + 3600)
+check("未满时长不重复", not _r2["allow"])
+_r3 = L.stall_repeat_check(_r1["state"], "long", 1000 + 7200)
+check("满2h再弹", _r3["allow"] and _r3["repeated"])
+_r4 = L.stall_repeat_check(_r3["state"], "long", 1000 + 7200 + 3600)
+check("第三次不再弹", not _r4["allow"])
+_r5 = L.stall_repeat_check(_r4["state"], "long", 0, breakout=True)
+check("突破重置", not _r5["allow"])
+_r6 = L.stall_repeat_check(_r5["state"], "long", 5000)
+check("重置后首次放行", _r6["allow"])
+
+# ---- 数据源标注：东财兜底提示；新浪不标注 ----
+check("东财兜底标注", L.stall_source_note("东财") == "行情源为兜底，价格可能延迟")
+check("新浪不标注", L.stall_source_note("新浪") is None)
+
+# ---- 复盘按时段/数据源分组 ----
+_rev2 = L.stall_review_summary([
+    {"grade": "A", "session": "夜盘", "source": "新浪", "outcome_1h": 1.0, "outcome_tag": "兑现"},
+    {"grade": "A", "session": "夜盘", "source": "新浪", "outcome_1h": -1.0, "outcome_tag": "失效"},
+    {"grade": "B", "session": "上午", "source": "东财", "outcome_4h": 0.5, "outcome_tag": "兑现"},
+])
+check("时段分组条数", _rev2["by_session"]["夜盘"]["n"] == 2 and _rev2["by_session"]["上午"]["n"] == 1)
+check("时段分组兑现率", _rev2["by_session"]["夜盘"]["tag_win"] == 1 and _rev2["by_session"]["夜盘"]["tag_lose"] == 1)
+check("数据源分组条数", _rev2["by_source"]["新浪"]["n"] == 2 and _rev2["by_source"]["东财"]["n"] == 1)
+_txt2 = L.stall_review_text(_rev2)
+check("文本含时段分组", "按时段" in _txt2 and "夜盘" in _txt2)
+check("文本含数据源分组", "按数据源" in _txt2 and "东财" in _txt2)
+
 
 print()
 if FAIL:

@@ -450,6 +450,9 @@ STALL_TARGET_PCT = 0.3                 # 兑现：顺向走出 0.3%
 STALL_REASON_MAX = 4                   # 弹窗理由最多显示条数
 STALL_LEVEL_STEP = 100                 # 沪银整数关口档位(元)
 STALL_VOL_HOLD_SEC = 600               # 累计量连续不变满 10 分钟交易秒视为占位/无数据
+STALL_MACRO_WINDOW_MIN = 30            # 宏观预警：未来30分钟内重磅数据降档
+STALL_REPEAT_WINDOW_SEC = 2 * 3600    # 重复提醒：同方向再停滞满2h交易秒可再弹一次
+STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "FOMC", "利率决议")
 
 
 def ag_trade_key(now_dt):
@@ -979,6 +982,110 @@ def stall_resolve_tag(rec, later_price, now_acc, today_key,
     return "未定"
 
 
+def stall_session_label(now_dt):
+    """触发时段标注：夜盘 / 上午 / 下午 / 其他（休市段归其他）。入参 naive 北京时间。"""
+    if not isinstance(now_dt, datetime.datetime):
+        return "其他"
+    hm = now_dt.hour * 60 + now_dt.minute
+    if hm >= 21 * 60 or hm <= 2 * 60 + 30:
+        return "夜盘"
+    if 9 * 60 <= hm <= 11 * 60 + 30:
+        return "上午"
+    if 13 * 60 + 30 <= hm <= 15 * 60:
+        return "下午"
+    return "其他"
+
+
+def stall_macro_alert(events, now, within_min=STALL_MACRO_WINDOW_MIN,
+                      important=STALL_IMPORTANT_KEYS):
+    """宏观预警：未来 within_min 分钟内有重磅数据 → 命中并给出打乱理由；无日历数据注明。
+
+    events: [{name, short?, time: datetime}]；now: datetime。
+    返回 {hit, label, reason, no_data}。
+    """
+    if not events:
+        return {"hit": False, "label": None, "reason": "宏观日历无数据", "no_data": True}
+    if now is None:
+        return {"hit": False, "label": None, "reason": None, "no_data": False}
+    win = within_min * 60.0
+    best = None
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        t = ev.get("time")
+        if not isinstance(t, datetime.datetime):
+            continue
+        delta = (t - now).total_seconds()
+        if 0 <= delta <= win:
+            name = str(ev.get("name") or "")
+            if any(k in name for k in important):
+                if best is None or delta < best[0]:
+                    best = (delta, ev)
+    if best is None:
+        return {"hit": False, "label": None, "reason": None, "no_data": False}
+    ev = best[1]
+    short = str(ev.get("short") or ev.get("name") or "")
+    return {"hit": True, "label": short,
+            "reason": "%d分钟内有%s数据，信号易被打乱" % (within_min, short),
+            "no_data": False}
+
+
+def stall_downgrade(grade):
+    """宏观扰动降一档：A→B、B→C，C 保持 C。"""
+    return {"A": "B", "B": "C"}.get(grade, grade)
+
+
+def stall_position_note(direction, pos):
+    """持仓关联标注：同向→已持有多/空单；反向→与当前持仓反向；无持仓/读不到返回 None。
+
+    pos: {lots, is_long} 或 None。
+    """
+    if not isinstance(pos, dict):
+        return None
+    lots = safe_float(pos.get("lots"), 0.0)
+    if lots <= 0:
+        return None
+    is_long = bool(pos.get("is_long"))
+    if direction == "long":
+        return "已持有多单" if is_long else "与当前持仓反向"
+    if direction == "short":
+        return "已持有空单" if not is_long else "与当前持仓反向"
+    return None
+
+
+def stall_repeat_check(state, direction, acc, breakout=False,
+                       window_sec=STALL_REPEAT_WINDOW_SEC):
+    """重复提醒状态机：同方向首次放行；再停滞满 window_sec 交易秒可再弹一次（持续停滞）；
+    之后不再重复；breakout=True 突破极值后重置该方向计数。
+
+    state: {direction: {acc, count}}；返回 {allow, repeated, state}（新 state 副本）。
+    """
+    state = dict(state or {})
+    cur = dict(state.get(direction) or {"acc": None, "count": 0})
+    if breakout:
+        cur = {"acc": None, "count": 0}
+        state[direction] = cur
+        return {"allow": False, "repeated": False, "state": state}
+    acc = safe_float(acc, 0.0)
+    count = int(cur.get("count") or 0)
+    first = cur.get("acc")
+    if count == 0:
+        state[direction] = {"acc": acc, "count": 1}
+        return {"allow": True, "repeated": False, "state": state}
+    if count < 2 and first is not None and acc >= safe_float(first, 0.0) + window_sec:
+        state[direction] = {"acc": first, "count": 2}
+        return {"allow": True, "repeated": True, "state": state}
+    state[direction] = cur
+    return {"allow": False, "repeated": False, "state": state}
+
+
+def stall_source_note(source):
+    """数据源标注：东财为新浪失败后的兜底源，提示价格可能延迟；其余返回 None。"""
+    if str(source or "") == "东财":
+        return "行情源为兜底，价格可能延迟"
+    return None
+
+
 def stall_review_summary(records):
     """按信号等级 A/B/C 分组复盘：条数、1h/4h 已出结果数、胜率、平均收益。
 
@@ -1007,6 +1114,25 @@ def stall_review_summary(records):
         }
 
     groups, tot = {}, _bucket()
+    by_session, by_source = {}, {}
+
+    def _fill(b, rec):
+        tag = str(rec.get("outcome_tag") or "").strip()
+        if tag == "兑现":
+            b["tag_win"] += 1
+        elif tag == "失效":
+            b["tag_lose"] += 1
+        for key, nk, wk, sk in (("outcome_1h", "n1", "win1", "sum1"),
+                                ("outcome_4h", "n4", "win4", "sum4")):
+            v = rec.get(key)
+            v = safe_float(v, None) if v is not None else None
+            if v is None:
+                continue
+            b[nk] += 1
+            b[sk] += v
+            if v > 0:
+                b[wk] += 1
+
     for rec in records or []:
         if not isinstance(rec, dict):
             continue
@@ -1014,26 +1140,20 @@ def stall_review_summary(records):
         g = groups.setdefault(grade, _bucket())
         g["n"] += 1
         tot["n"] += 1
-        tag = str(rec.get("outcome_tag") or "").strip()
-        if tag == "兑现":
-            g["tag_win"] += 1; tot["tag_win"] += 1
-        elif tag == "失效":
-            g["tag_lose"] += 1; tot["tag_lose"] += 1
-        for key, nk, wk, sk in (("outcome_1h", "n1", "win1", "sum1"),
-                                ("outcome_4h", "n4", "win4", "sum4")):
-            v = rec.get(key)
-            v = safe_float(v, None) if v is not None else None
-            if v is None:
-                continue
-            g[nk] += 1
-            tot[nk] += 1
-            g[sk] += v
-            tot[sk] += v
-            if v > 0:
-                g[wk] += 1
-                tot[wk] += 1
+        _fill(g, rec)
+        _fill(tot, rec)
+        sess = str(rec.get("session") or "未知").strip() or "未知"
+        bs = by_session.setdefault(sess, _bucket())
+        bs["n"] += 1
+        _fill(bs, rec)
+        src = str(rec.get("source") or "未知").strip() or "未知"
+        bsrc = by_source.setdefault(src, _bucket())
+        bsrc["n"] += 1
+        _fill(bsrc, rec)
     out = {k: _stats(b) for k, b in groups.items()}
     out["total"] = _stats(tot)
+    out["by_session"] = {k: _stats(b) for k, b in by_session.items()}
+    out["by_source"] = {k: _stats(b) for k, b in by_source.items()}
     return out
 
 
@@ -1077,9 +1197,15 @@ def stall_review_text(summary):
     tot = summary.get("total") or {}
     if not tot.get("n"):
         return "暂无复盘样本"
+    def _group_line(label, s):
+        return "%s %d次，1小时%s 4小时%s，%s" % (
+            label, s["n"], _fmt_winrate(s["winrate1"]),
+            _fmt_winrate(s["winrate4"]), _fmt_tagrate(s.get("tag_rate")))
+
     order = ["A", "B", "C"]
+    skip = ("total", "by_session", "by_source")
     grades = [g for g in order if g in summary]
-    grades += [g for g in summary if g not in order and g != "total"]
+    grades += [g for g in summary if g not in order and g not in skip]
     lines = []
     for g in grades:
         s = summary[g]
@@ -1090,4 +1216,19 @@ def stall_review_text(summary):
                 g, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s["avg1"]),
                 _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"]),
                 _fmt_tagrate(s.get("tag_rate"))))
+    by_sess = summary.get("by_session") or {}
+    if by_sess:
+        lines.append("—— 按时段 ——")
+        sess_order = ["夜盘", "上午", "下午", "其他"]
+        for k in sess_order:
+            if k in by_sess:
+                lines.append(_group_line(k, by_sess[k]))
+        for k, s in by_sess.items():
+            if k not in sess_order:
+                lines.append(_group_line(k, s))
+    by_src = summary.get("by_source") or {}
+    if by_src:
+        lines.append("—— 按数据源 ——")
+        for k, s in by_src.items():
+            lines.append(_group_line(k, s))
     return "\n".join(lines) if lines else "暂无复盘样本"

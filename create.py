@@ -61,6 +61,10 @@ try:
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
         stall_vol_placeholder as _stall_vol_placeholder,
         stall_round_level as _stall_round_level, stall_resolve_tag as _stall_resolve_tag,
+        stall_session_label as _stall_session_label, stall_macro_alert as _stall_macro_alert,
+        stall_downgrade as _stall_downgrade, stall_position_note as _stall_position_note,
+        stall_repeat_check as _stall_repeat_check, stall_source_note as _stall_source_note,
+        stall_trim_reasons as _stall_trim_reasons,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -93,6 +97,10 @@ except Exception:
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
         stall_vol_placeholder as _stall_vol_placeholder,
         stall_round_level as _stall_round_level, stall_resolve_tag as _stall_resolve_tag,
+        stall_session_label as _stall_session_label, stall_macro_alert as _stall_macro_alert,
+        stall_downgrade as _stall_downgrade, stall_position_note as _stall_position_note,
+        stall_repeat_check as _stall_repeat_check, stall_source_note as _stall_source_note,
+        stall_trim_reasons as _stall_trim_reasons,
     )
 
 def play_remind_sound():
@@ -4094,6 +4102,7 @@ class ClockWindow(QWidget):
         self._stall_last_open_ts = {"AG": None}
         self._stall_trade_key = {"AG": ""}
         self._stall_vol = []  # [(trade_sec, 累计成交量)]，供信号分级量能项
+        self._stall_repeat = {}  # {direction: {acc, count}} 重复提醒状态机
         self._stall_save_tick = 0
         self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
         self._stall_log_tick = 0
@@ -5572,12 +5581,41 @@ class ClockWindow(QWidget):
             g = _stall_grade(arr, st, direction, vol_series=list(self._stall_vol),
                              key_levels=self._stall_key_levels(),
                              ext_trend=self._stall_ext_trend())
-            disp = g.get("reasons_display") or g.get("reasons") or []
-            return "｜信号等级 %s（%s）" % (g["grade"], "、".join(disp)), g
+            now_dt = now_cn().replace(tzinfo=None)
+            session = _stall_session_label(now_dt)
+            # 宏观预警：30分钟内重磅数据→打乱理由并降一档；无日历数据注明
+            try:
+                events = get_dynamic_macro_events()
+            except Exception:
+                events = []
+            macro = _stall_macro_alert(events, now_dt)
+            if macro["reason"]:
+                g["reasons"].append(macro["reason"])
+            if macro["hit"]:
+                g["grade"] = _stall_downgrade(g["grade"])
+            # 持仓关联：同向/反向标注；读不到不报错
+            try:
+                pos = fetch_positions()
+            except Exception:
+                pos = None
+            note = _stall_position_note(direction, pos)
+            if note:
+                g["reasons"].append(note)
+            # 数据源标注：东财兜底提示延迟
+            src = str(self.silver_data.get("source") or "")
+            src_note = _stall_source_note(src)
+            if src_note:
+                g["reasons"].append(src_note)
+            g["session"] = session
+            g["source"] = src or "未知"
+            g["reasons_display"] = _stall_trim_reasons(g["reasons"])
+            disp = g.get("reasons_display") or []
+            return "｜信号等级 %s（%s）｜%s" % (g["grade"], "、".join(disp), session), g
         except Exception:
             return "", {}
 
-    def _stall_log_record(self, direction, grade, score, reasons, price, high, low):
+    def _stall_log_record(self, direction, grade, score, reasons, price, high, low,
+                          session="", source=""):
         """触发记录追加到 stall_log.json（最近500条），供事后复盘等级含金量。"""
         try:
             path = os.path.join(CONFIG_DIR, "stall_log.json")
@@ -5592,7 +5630,7 @@ class ClockWindow(QWidget):
                    "acc": self._stall_acc.get("AG", 0.0),
                    "direction": direction, "grade": grade, "score": score,
                    "reasons": list(reasons or []), "price": price,
-                   "high": high, "low": low,
+                   "high": high, "low": low, "session": session, "source": source,
                    "outcome_1h": None, "outcome_4h": None, "outcome_tag": None,
                    "review_note": ""}
             records = _stall_log_append(records, rec)
@@ -5686,7 +5724,9 @@ class ClockWindow(QWidget):
                     if brk:
                         box, self._stall_box = self._stall_box, None
                         self._stall_log_record("breakout_" + brk, "", None, [],
-                                               cur0, box["high"], box["low"])
+                                               cur0, box["high"], box["low"],
+                                               session=_stall_session_label(now_cn().replace(tzinfo=None)),
+                                               source=str(self.silver_data.get("source") or "未知"))
                         play_remind_sound()
                         SilentTipDialog("箱体突破", "沪银(%s) %s箱体，区间 %s~%s，现价 %s" % (
                             self.ag_contract, "上破" if brk == "up" else "下破",
@@ -5700,12 +5740,30 @@ class ClockWindow(QWidget):
             if not st["enough"]:
                 return
             alerted = self._stall_alerted.setdefault("AG", set())
+            cur_session = _stall_session_label(now_cn().replace(tzinfo=None))
+            cur_source = str(self.silver_data.get("source") or "未知")
+            # 突破极值：重置对应方向重复计数（上破高点→short；下破低点→long）
             if st["high_price"] is not None and cur > st["high_price"]:
                 alerted.discard("high")
+                rb = _stall_repeat_check(self._stall_repeat, "short", acc, breakout=True)
+                self._stall_repeat = rb["state"]
             if st["low_price"] is not None and cur < st["low_price"]:
                 alerted.discard("low")
-            fire_high = st["high_stale"] and "high" not in alerted
-            fire_low = st["low_stale"] and "low" not in alerted
+                rb = _stall_repeat_check(self._stall_repeat, "long", acc, breakout=True)
+                self._stall_repeat = rb["state"]
+            # 重复提醒状态机：首次放行；再停滞满2h可再弹一次(持续停滞)；之后不再重复
+            if st["high_stale"]:
+                rc_s = _stall_repeat_check(self._stall_repeat, "short", acc)
+                self._stall_repeat = rc_s["state"]
+            else:
+                rc_s = {"allow": False, "repeated": False}
+            if st["low_stale"]:
+                rc_l = _stall_repeat_check(self._stall_repeat, "long", acc)
+                self._stall_repeat = rc_l["state"]
+            else:
+                rc_l = {"allow": False, "repeated": False}
+            fire_high = st["high_stale"] and rc_s["allow"]
+            fire_low = st["low_stale"] and rc_l["allow"]
             if not fire_high and not fire_low:
                 return
             px = self._stall_fmt(cur)
@@ -5718,11 +5776,13 @@ class ClockWindow(QWidget):
                 box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
                 msg = "%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
                     label, lp, hp, px, box)
-                title = "双停滞·箱体压缩"
+                repeat_tag = "（持续停滞）" if (rc_s["repeated"] or rc_l["repeated"]) else ""
+                title = "双停滞·箱体压缩" + repeat_tag
                 self._stall_box = {"high": st["high_price"], "low": st["low_price"],
                                    "trade_key": self._stall_trade_key.get("AG", "")}
                 self._stall_log_record("dual", "", None, [], cur,
-                                       st["high_price"], st["low_price"])
+                                       st["high_price"], st["low_price"],
+                                       session=cur_session, source=cur_source)
             elif fire_low:
                 alerted.add("low")
                 lp = self._stall_fmt(st["low_price"])
@@ -5732,9 +5792,11 @@ class ClockWindow(QWidget):
                     label, px, lp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "long")
                 msg += suffix
-                title = "做多提示"
+                title = "做多提示" + ("（持续停滞）" if rc_l["repeated"] else "")
                 self._stall_log_record("long", g.get("grade", ""), g.get("score"),
-                                       g.get("reasons"), cur, st["high_price"], st["low_price"])
+                                       g.get("reasons"), cur, st["high_price"], st["low_price"],
+                                       session=g.get("session", cur_session),
+                                       source=g.get("source", cur_source))
             else:
                 alerted.add("high")
                 hp = self._stall_fmt(st["high_price"])
@@ -5744,9 +5806,11 @@ class ClockWindow(QWidget):
                     label, px, hp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "short")
                 msg += suffix
-                title = "做空提示"
+                title = "做空提示" + ("（持续停滞）" if rc_s["repeated"] else "")
                 self._stall_log_record("short", g.get("grade", ""), g.get("score"),
-                                       g.get("reasons"), cur, st["high_price"], st["low_price"])
+                                       g.get("reasons"), cur, st["high_price"], st["low_price"],
+                                       session=g.get("session", cur_session),
+                                       source=g.get("source", cur_source))
             play_remind_sound()
             SilentTipDialog(title, msg).exec_()
         except Exception:
