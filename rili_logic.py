@@ -6,6 +6,7 @@ create.py 从这里导入并以原名再导出（safe_float、_trade_date 等）
 create.py 同目录，普通 import 即可。
 """
 import datetime
+import math
 import re
 
 DEFAULT_AG_CONTRACT = "AG0"
@@ -26,11 +27,13 @@ def safe_float(val, default=0.0):
         if val is None:
             return default
         if isinstance(val, (int, float)):
-            return float(val)
+            f = float(val)
+            return f if math.isfinite(f) else default
         s = str(val).replace(',', '').strip()
         if not s:
             return default
-        return float(s)
+        f = float(s)
+        return f if math.isfinite(f) else default
     except Exception:
         return default
 
@@ -454,6 +457,7 @@ STALL_MACRO_WINDOW_MIN = 30            # 宏观预警：未来30分钟内重磅�
 STALL_REPEAT_WINDOW_SEC = 2 * 3600    # 重复提醒：同方向再停滞满2h交易秒可再弹一次
 STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "FOMC", "利率决议")
 STALL_TREND_DEADBAND_PCT = 0.05  # 现价相对昨结 ±0.05% 内视为震荡（无趋势）
+STALL_TREND_MAX_HOURS = 4.0      # 顺势信号：趋势已持续超此时长(交易小时)不再弹，避免追高/追空
 
 
 def ag_trade_key(now_dt):
@@ -1077,6 +1081,23 @@ def stall_trend_adjust(grade, trend):
     return grade
 
 
+def stall_trend_age(trend_since, bias, acc, trade_key, max_hours=STALL_TREND_MAX_HOURS):
+    """跟踪当前趋势已持续的交易小时数；bias 或交易日变化即重置计时。
+
+    trend_since: 上轮 {"bias", "acc", "trade_key"}（交易秒累计），缺省为空。
+    返回 {"since": 新状态, "hours": 已持续交易小时, "stale": 是否超 max_hours}。
+    """
+    old = trend_since if isinstance(trend_since, dict) else {}
+    acc = safe_float(acc, 0.0)
+    if old.get("bias") != bias or old.get("trade_key") != trade_key:
+        since = {"bias": bias, "acc": acc, "trade_key": trade_key}
+        hours = 0.0
+    else:
+        since = old
+        hours = max(0.0, (acc - safe_float(old.get("acc"), 0.0)) / 3600.0)
+    return {"since": since, "hours": hours, "stale": hours > max_hours}
+
+
 def stall_position_note(direction, pos):
     """持仓关联标注：同向→已持有多/空单；反向→与当前持仓反向；无持仓/读不到返回 None。
 
@@ -1245,9 +1266,10 @@ def stall_review_text(summary):
     if not tot.get("n"):
         return "暂无复盘样本"
     def _group_line(label, s):
-        return "%s %d次，1小时%s 4小时%s，%s" % (
-            label, s["n"], _fmt_winrate(s["winrate1"]),
-            _fmt_winrate(s["winrate4"]), _fmt_tagrate(s.get("tag_rate")))
+        return "%s %d次，1小时%s 平均%s，4小时%s 平均%s，%s" % (
+            label, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s.get("avg1")),
+            _fmt_winrate(s["winrate4"]), _fmt_pct(s.get("avg4")),
+            _fmt_tagrate(s.get("tag_rate")))
 
     order = ["A", "B", "C"]
     skip = ("total", "by_session", "by_source", "by_trend")
@@ -1258,11 +1280,7 @@ def stall_review_text(summary):
         s = summary[g]
         if not s.get("n"):
             continue
-        lines.append(
-            "%s级 %d次，1小时%s 平均%s，4小时%s 平均%s，%s" % (
-                g, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s["avg1"]),
-                _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"]),
-                _fmt_tagrate(s.get("tag_rate"))))
+        lines.append(_group_line("%s级" % g, s))
     by_sess = summary.get("by_session") or {}
     if by_sess:
         lines.append("—— 按时段 ——")
@@ -1296,6 +1314,7 @@ STALL_CFG_DEFAULTS = {
     "window_sec": 2 * 3600,      # 停滞窗口（交易秒）
     "short_a_score": 5,          # 做空 A 级门槛（还需结构+重心配合）
     "macro_window_min": 30,      # 宏观预警：未来多少分钟内重磅数据降档
+    "trend_max_hours": STALL_TREND_MAX_HOURS,  # 顺势趋势超此时长(交易小时)不再弹
 }
 
 
@@ -1304,6 +1323,13 @@ def _stall_cfg_num(raw, key, default, lo, hi):
     if v is None:
         return default
     return int(max(lo, min(hi, round(v))))
+
+
+def _stall_cfg_float(raw, key, default, lo, hi):
+    v = safe_float(raw.get(key), None)
+    if v is None:
+        return default
+    return float(max(lo, min(hi, v)))
 
 
 def stall_load_config(cfg):
@@ -1320,6 +1346,7 @@ def stall_load_config(cfg):
     out["window_sec"] = _stall_cfg_num(raw, "window_sec", out["window_sec"], 300, 8 * 3600)
     out["short_a_score"] = _stall_cfg_num(raw, "short_a_score", out["short_a_score"], 1, 10)
     out["macro_window_min"] = _stall_cfg_num(raw, "macro_window_min", out["macro_window_min"], 1, 240)
+    out["trend_max_hours"] = _stall_cfg_float(raw, "trend_max_hours", out["trend_max_hours"], 0.5, 24.0)
     return out
 
 

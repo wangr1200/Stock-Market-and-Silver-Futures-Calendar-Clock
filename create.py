@@ -70,6 +70,7 @@ try:
         stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
+        stall_trend_age as _stall_trend_age,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +112,7 @@ except Exception:
         stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
+        stall_trend_age as _stall_trend_age,
     )
 
 def play_remind_sound():
@@ -4117,7 +4119,8 @@ class ClockWindow(QWidget):
         self._stall_popup = self._stall_popup_load()  # {日期: 弹窗次数} 疲劳统计
         self._stall_save_tick = 0
         self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
-        self._stall_exits = []  # 顺势信号平仓提醒 [{acc, direction, price, trade_key, stage}]
+        self._stall_exits = []  # 顺势信号平仓提醒
+        self._trend_since = {}  # 当日趋势起始 {bias, acc, trade_key}，涨/跌超4h不弹顺势 [{acc, direction, price, trade_key, stage}]
         self._stall_log_tick = 0
         self._stall_review = None  # 按等级分组的复盘汇总（A/B/C 胜率/均值）
         self._vol_suspect_day = ""  # 成交量字段可疑已报的交易日，每天只报一次
@@ -5855,8 +5858,13 @@ class ClockWindow(QWidget):
             # 趋势翻转后仍可弹）；双停滞无方向，同样不弹
             chg = safe_float(str(self.silver_data.get("change", "")).replace("+", ""), 0.0)
             bias = _stall_trend(cur, cur - chg, "long")["bias"]
-            allow_long = bias == "up"
-            allow_short = bias == "down"
+            # 趋势已持续超配置时长(交易小时)：追高/追空风险大，不弹顺势信号
+            tk = self._stall_trade_key.get("AG")
+            ta = _stall_trend_age(self._trend_since, bias, acc, tk,
+                                  max_hours=self._stall_cfg["trend_max_hours"])
+            self._trend_since = ta["since"]
+            allow_long = bias == "up" and not ta["stale"]
+            allow_short = bias == "down" and not ta["stale"]
             # 重复提醒状态机：首次放行；再停滞满2h可再弹一次(持续停滞)；之后不再重复
             if st["high_stale"] and allow_short:
                 rc_s = _stall_repeat_check(self._stall_repeat, "short", acc)
@@ -6459,6 +6467,16 @@ class ClockWindow(QWidget):
                 pass
         try:
             self._pos_stop_evt.set()
+        except Exception:
+            pass
+        try:
+            dlg = getattr(self, "active_chart_dlg", None)
+            if dlg is not None:
+                evt = getattr(dlg, "_btc_stop_evt", None)
+                if evt is not None:
+                    evt.set()
+                dlg.close()
+                self.active_chart_dlg = None
         except Exception:
             pass
         # 等待持仓轮询线程退出（阻塞网络请求最长留 T_GCP 超时窗口），再回收

@@ -45,6 +45,8 @@ check("空串 -> default", L.safe_float("") == 0.0)
 check("非法 -> default", L.safe_float("abc") == 0.0)
 check("自定义 default", L.safe_float("xyz", -1.0) == -1.0)
 check("数字串", L.safe_float("9915") == 9915.0)
+check("NaN 回退 default", L.safe_float(float("nan"), -1.0) == -1.0)
+check("Inf 回退 default", L.safe_float("inf", -1.0) == -1.0)
 check("成交日期两种格式", L.parse_trade_date("20261220") == datetime.date(2026, 12, 20)
       and L.parse_trade_date("2026-12-20") == datetime.date(2026, 12, 20)
       and L.parse_trade_date("bad") is None)
@@ -570,6 +572,17 @@ check("逆势降档B→C", L.stall_trend_adjust("B", "逆势") == "C")
 check("顺势不升档", L.stall_trend_adjust("B", "顺势") == "B")
 check("震荡不改级", L.stall_trend_adjust("B", "震荡") == "B")
 
+# ---- 趋势持续超龄：翻转/跨日重置，超阈值不再弹 ----
+_age0 = L.stall_trend_age({}, "up", 0, "k1")
+check("趋势起始归零", _age0["hours"] == 0.0 and _age0["stale"] is False and _age0["since"]["acc"] == 0)
+_since = {"bias": "up", "acc": 0, "trade_key": "k1"}
+check("持续2h未超龄", not L.stall_trend_age(_since, "up", 7200, "k1")["stale"])
+check("持续4h整未超龄", not L.stall_trend_age(_since, "up", 14400, "k1")["stale"])
+check("持续5h超龄", L.stall_trend_age(_since, "up", 18000, "k1")["stale"])
+check("翻转重置计时", L.stall_trend_age(_since, "down", 18000, "k1")["hours"] == 0.0)
+check("跨日重置计时", L.stall_trend_age(_since, "up", 18000, "k2")["hours"] == 0.0)
+check("自定义阈值覆盖", not L.stall_trend_age(_since, "up", 18000, "k1", max_hours=6.0)["stale"])
+
 # ---- 复盘按顺势/逆势分组 ----
 _rev3 = L.stall_review_summary([
     {"grade": "A", "trend": "顺势", "outcome_1h": 1.0, "outcome_tag": "兑现"},
@@ -591,10 +604,11 @@ def _ts(y, m, d, hh=12, mm=0):
 
 cfg0 = L.stall_load_config({})
 check("默认配置", cfg0["window_sec"] == 7200 and cfg0["short_a_score"] == 5 and cfg0["macro_window_min"] == 30)
-cfg1 = L.stall_load_config({"stall": {"window_sec": 5400, "short_a_score": 4, "macro_window_min": 15}})
-check("配置合法覆盖", cfg1["window_sec"] == 5400 and cfg1["short_a_score"] == 4 and cfg1["macro_window_min"] == 15)
-cfg2 = L.stall_load_config({"stall": {"window_sec": "abc", "short_a_score": 99, "macro_window_min": -5}})
-check("非法值回退钳制", cfg2["window_sec"] == 7200 and cfg2["short_a_score"] == 10 and cfg2["macro_window_min"] == 1)
+check("趋势时长默认4h", cfg0["trend_max_hours"] == 4.0)
+cfg1 = L.stall_load_config({"stall": {"window_sec": 5400, "short_a_score": 4, "macro_window_min": 15, "trend_max_hours": 3.5}})
+check("配置合法覆盖", cfg1["window_sec"] == 5400 and cfg1["short_a_score"] == 4 and cfg1["macro_window_min"] == 15 and cfg1["trend_max_hours"] == 3.5)
+cfg2 = L.stall_load_config({"stall": {"window_sec": "abc", "short_a_score": 99, "macro_window_min": -5, "trend_max_hours": -1}})
+check("非法值回退钳制", cfg2["window_sec"] == 7200 and cfg2["short_a_score"] == 10 and cfg2["macro_window_min"] == 1 and cfg2["trend_max_hours"] == 0.5)
 check("None cfg 回退默认", L.stall_load_config(None)["window_sec"] == 7200)
 
 # ---- 等级校准提示：A≥B≥C 正常，倒挂且样本≥10 才警告 ----
