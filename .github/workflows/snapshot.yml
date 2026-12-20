@@ -25,6 +25,10 @@ jobs:
         run: python scripts/fetch_snapshot.py
       - name: commit & push
         run: |
+          if [ ! -f data/snapshots.csv ]; then
+            echo "no snapshot file (weekend skip), nothing to commit"
+            exit 0
+          fi
           git config user.name "wangr1200"
           git config user.email "pascher2024@gmail.com"
           git add data/snapshots.csv
