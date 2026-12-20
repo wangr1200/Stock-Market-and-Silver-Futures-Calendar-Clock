@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#090d16">
+<title>HUD 手机版</title>
+<style>
+  :root{
+    --bg:#090d16; --card:#111927; --line:rgba(56,189,248,.18);
+    --red:#ef4444; --green:#22c55e; --cyan:#38bdf8; --yellow:#fbbf24;
+    --txt:#f8fafc; --sub:#94a3b8; --dim:#8b949e;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{background:var(--bg); color:var(--txt);
+    font-family:Consolas,"Microsoft YaHei",system-ui,sans-serif;}
+  .wrap{max-width:420px; margin:0 auto; padding:10px; display:flex; flex-direction:column; gap:8px;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 10px;}
+
+  .topbar{display:flex; align-items:center; justify-content:center; gap:6px;
+    font-size:10px; letter-spacing:2px; color:var(--sub); font-weight:bold;}
+  .topbar .dot{width:6px; height:6px; border-radius:50%; background:var(--red);}
+  .dia{color:var(--yellow); font-size:10px;}
+
+  .clock{text-align:center; padding:2px 0 0;}
+  .clock .time{font-size:34px; font-weight:900; letter-spacing:2px;
+    background:linear-gradient(90deg,#c084fc,#38bdf8); -webkit-background-clip:text;
+    background-clip:text; color:transparent; line-height:1.1;}
+  .clock .date{font-size:13px; font-weight:bold; color:var(--txt); margin-top:4px;}
+  .holiday{text-align:center; font-size:12px; font-weight:bold; color:var(--cyan);
+    margin-top:5px; padding:5px 8px; border:1px solid var(--line); border-radius:8px;}
+
+  .status .row{display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:2px 0;}
+  .status .row + .row{margin-top:4px; border-top:1px solid var(--line); padding-top:5px;}
+  .status .label{color:var(--sub); font-weight:bold;}
+  .status .val{color:var(--txt);}
+
+  .fund{display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center;}
+  .fund .item .k{font-size:10px; color:var(--sub);}
+  .fund .item .v{font-size:13px; font-weight:bold; margin-top:2px;}
+  .v.red{color:var(--red);} .v.green{color:var(--green);} .v.cyan{color:var(--cyan);} .v.yellow{color:var(--yellow);}
+
+  .pricecard{display:flex; flex-direction:column; gap:2px;}
+  .pricecard .line1{display:flex; justify-content:center; align-items:baseline; gap:8px; font-size:13px;}
+  .pricecard .line1 .name{color:var(--sub); font-weight:bold;}
+  .pricecard .line1 .p{font-size:20px; font-weight:900; color:var(--red);}
+  .pricecard .comm{text-align:center; font-size:10px; color:var(--dim);}
+
+  .summary .deal{font-size:13px; font-weight:bold; text-align:center;}
+  .summary .deal .t{color:var(--dim);}
+  .summary .deal .side{color:var(--green);}
+  .summary .deal .px{color:#fff;}
+  .summary .deal .lot{color:var(--dim);}
+  .memo{display:flex; justify-content:center; align-items:center; gap:6px; font-size:13px; font-weight:bold; margin-top:5px;}
+  .memo .side{color:var(--red);}
+  .memo .px{color:#fff;}
+  .memo .lot{color:var(--dim);}
+  .memo-add{text-align:center; font-size:11px; color:#22d3ee; margin-top:4px;}
+  .memo-add:active{opacity:.6;}
+  .memo-form{display:flex; gap:6px; margin-top:5px;}
+  .memo-form input{flex:1; background:#0b1322; border:1px solid var(--line); border-radius:6px;
+    color:var(--txt); font-size:12px; padding:6px 8px; outline:none;}
+  .memo-form button{border:1px solid var(--line); background:#16233a; color:var(--cyan);
+    border-radius:6px; font-size:11px; padding:6px 10px;}
+  .memo-form button.cancel{color:var(--sub);}
+  .memo .x{color:var(--dim); margin-left:6px; font-size:12px;}
+  .memo .x:active{color:var(--red);}
+  .pnl{display:flex; justify-content:space-between; align-items:center; margin-top:6px; padding-top:5px; border-top:1px solid var(--line); font-size:11px; color:var(--sub);}
+  .pnl .pnlv{font-weight:bold;}
+  .pnl .side-l{display:flex; flex-direction:column; gap:2px;}
+
+  table{width:100%; border-collapse:collapse; line-height:1.2;}
+  thead th{font-size:10px; color:var(--sub); padding:2px 4px; border-bottom:1px solid rgba(251,191,36,.35); font-weight:bold;}
+  thead th.r{text-align:right;}
+  tbody td{font-size:12px; font-weight:bold; padding:5px 4px; white-space:nowrap; border-top:1px solid var(--line);}
+  td.l{color:#e2e8f0;} td.r{text-align:right;}
+  td .nm{display:block; font-size:12px;}
+  td .ref{display:block; font-size:9px; font-weight:normal; padding-top:1px;}
+  td.price{color:#fff;}
+  .up{color:var(--red);} .down{color:var(--green);}
+
+  .macro .mhead{text-align:center; font-size:11px; color:var(--cyan); font-weight:bold;}
+  .macro .mrow{display:flex; justify-content:space-between; align-items:center; margin-top:5px; font-size:11px;}
+  .macro .mrow .ev{color:var(--txt);}
+  .macro .mrow .ev .tag-l{color:var(--red); font-weight:bold;}
+  .macro .mrow .ev .tag-d{color:var(--green); font-weight:bold;}
+  .macro .mrow .ev .tag-n{color:var(--sub); font-weight:bold;}
+  .macro .mrow .pub{color:var(--sub);}
+  .macro .more{text-align:center; font-size:10px; color:var(--cyan); margin-top:4px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar"><span class="dia">◆</span><span>VISOR HUD // CHRONO-SYNC</span><span class="dot"></span></div>
+
+  <div class="clock">
+    <div class="time" id="clock">00:00:00</div>
+    <div class="date" id="date">--</div>
+  </div>
+  <div class="holiday">距离下一节假日「元旦」还有 29 天</div>
+
+  <div class="card status">
+    <div class="row"><span class="label">股市: 未开盘</span><span class="val">距开盘 08:27:07</span></div>
+    <div class="row"><span class="label">贵金属期货: 交易中(Live)</span><span class="val">距收盘 01:27:07</span></div>
+  </div>
+
+  <div class="card fund">
+    <div class="item"><div class="k">权益</div><div class="v red" id="fund_equity">--</div></div>
+    <div class="item"><div class="k">可用</div><div class="v cyan" id="fund_available">--</div></div>
+    <div class="item"><div class="k">使用率</div><div class="v yellow" id="fund_risk">--</div></div>
+    <div class="item"><div class="k">持仓</div><div class="v green" id="fund_pos">--</div></div>
+  </div>
+
+  <div class="card pricecard">
+    <div class="line1"><span class="name">当前沪银实时价:</span><span class="p" id="ag_price">--</span></div>
+    <div class="comm" id="commission">单手来回佣金: -- 元（台账）</div>
+  </div>
+
+  <div class="card summary">
+    <div class="deal" id="deal_line"></div>
+    <div id="memo_list"></div>
+    <div class="memo-form" id="memo_form" style="display:none;">
+      <input id="memo_input" type="text" maxlength="40" placeholder="如：卖开未平 10270 1手">
+      <button id="memo_ok">确定</button>
+      <button class="cancel" id="memo_cancel">取消</button>
+    </div>
+    <div class="memo-add" id="memo_add">＋ 添加备忘</div>
+    <div class="pnl">
+      <div class="side-l">
+        <span id="day_line">日盘: 暂无成交</span>
+        <span class="pnlv" id="day_pnl">--</span>
+        <span style="color:var(--dim);" id="day_fee"></span>
+      </div>
+      <div class="side-l" style="text-align:right;">
+        <span>夜盘 21:00-02:30 · <span id="night_cnt">--</span>笔</span>
+        <span class="pnlv green" id="night_pnl">--</span>
+        <span style="color:var(--dim);" id="night_fee"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>标的</th><th class="r">最新价</th><th class="r">涨跌额</th><th class="r">涨跌幅</th></tr>
+      </thead>
+      <tbody id="board"></tbody>
+    </table>
+  </div>
+
+  <div class="card macro">
+    <div class="mhead">🌐 全球宏观经济重磅事件</div>
+    <div id="macro_list"></div>
+  </div>
+
+</div>
+
+<script>
+// ====== 部署 Apps Script 后，把 Web App 地址填到这里（/exec 结尾）；留空则用下方静态样例 ======
+var GAS_URL = "https://script.google.com/macros/s/AKfycbzYjV-_WiJ5P69lNke2xRbvJu4yyyR-oEc99C16oUoeQCPFKvrKL3J1Cm5Q-qZMld40Cg/exec";
+var MEMO_KEY = "hud2026memo";
+var memoState = [];
+
+// 静态兜底样例（接口取不到时显示）
+var FALLBACK = {
+  fund: { equity: 3505831, available: 2951125, risk: "15.82%", lots: 12, side: "卖" },
+  latest: { moment: "23:30:18", session: "夜盘", side: "卖", openClose: "开", price: "10479", lots: "1" },
+  memos: ["卖开未平 10270 1手"],
+  commission: { buy_one: 11.84, sell_one: 11.8, roundtrip: 23.64 },
+  summary: {
+    night: { n: 20, pnl: 225.0, fee: 234.85, net: -9.85, points: -0.7 },
+    day:   { n: 0, pnl: 0, fee: 0, net: 0, points: 0 }
+  },
+  macro: [
+    { key:"ADP", name:"ADP小非农", actual:"7.6", consensus:"8", unit:"万", tag:"利多" }
+  ],
+  boards: [
+    { key:"AG",  name:"沪银主力 (AG0)",      price:"10476.0",  chg:"+251.0",  pct:"+2.45%", ref:"较15:00 +1.94%", up:true, refUp:true },
+    { key:"XAG", name:"伦敦银现 (AGUSDO)",   price:"44.140",   chg:"+1.010",  pct:"+2.34%", ref:"较15:00 +1.74%", up:true, refUp:true },
+    { key:"AU",  name:"沪金主力 (AU0)",      price:"782.18",   chg:"+5.36",   pct:"+0.69%", ref:"较15:00 +0.88%", up:true, refUp:true },
+    { key:"XAU", name:"伦敦金 (XAUUSD)",     price:"3641.18",  chg:"+34.77",  pct:"+0.96%", ref:"较15:00 +1.09%", up:true, refUp:true },
+    { key:"IAU", name:"IAU (LBMA黄金ETF)",   price:"68.395",   chg:"+0.595",  pct:"+0.88%", ref:"", up:true, refUp:true },
+    { key:"SLV", name:"SLV (LBMA白银ETF)",   price:"39.835",   chg:"+0.815",  pct:"+2.09%", ref:"", up:true, refUp:true },
+    { key:"BTC", name:"比特币 (BTCUSD)",     price:"59673.96", chg:"-22.36",  pct:"-0.04%", ref:"较15:00 -0.84%", up:false, refUp:false }
+  ]
+};
+
+function fmtWan(v){
+  if (v === null || v === undefined || isNaN(v)) return "--";
+  return (v/10000).toFixed(2) + "万";
+}
+
+function renderFund(f){
+  document.getElementById("fund_equity").textContent = fmtWan(f.equity);
+  document.getElementById("fund_available").textContent = fmtWan(f.available);
+  document.getElementById("fund_risk").textContent = f.risk || "--";
+  var pos = (f.side || "") + " " + (f.lots || 0) + "手";
+  document.getElementById("fund_pos").textContent = f.lots > 0 ? pos : "空 0手";
+}
+
+function renderLatest(d){
+  var el = document.getElementById("deal_line");
+  if (!d) { el.innerHTML = '<span class="t">暂无成交</span>'; return; }
+  el.innerHTML = '<span class="t">' + (d.moment||"") + '</span> ' +
+    '<span class="side" style="color:' + (d.side==="买"?"var(--red)":"var(--green)") + '">' + (d.side||"") + (d.openClose||"") + '</span> ' +
+    '<span class="px">' + (d.price||"") + '</span> <span class="lot">' + (d.lots||"") + '手</span>';
+}
+
+function renderCommission(c){
+  var el = document.getElementById("commission");
+  if (c && c.roundtrip !== null && c.roundtrip !== undefined && !isNaN(c.roundtrip)) {
+    el.textContent = "单手来回佣金: -" + c.roundtrip.toFixed(1) + " 元（台账）";
+  } else {
+    el.textContent = "单手来回佣金: -- 元（台账）";
+  }
+}
+
+function fmtNet(v){
+  if (v === null || v === undefined || isNaN(v)) return { txt: "--", cls: "var(--dim)" };
+  var up = v >= 0;
+  return { txt: (up ? "+" : "") + v.toFixed(2) + " 元", cls: up ? "var(--red)" : "var(--green)" };
+}
+
+function renderSummary(s){
+  s = s || {};
+  // 夜盘
+  var n = s.night || { n: 0, net: null, fee: null, points: null };
+  var nc = document.getElementById("night_cnt");
+  var npc = document.getElementById("night_pnl");
+  var nfc = document.getElementById("night_fee");
+  if (n.n > 0) {
+    nc.textContent = n.n;
+    var np = fmtNet(n.net);
+    npc.textContent = np.txt; npc.style.color = np.cls;
+    nfc.textContent = "手续费 " + (n.fee || 0).toFixed(2) + "　折合 " + (n.points || 0).toFixed(1) + " 点";
+  } else {
+    nc.textContent = "0";
+    npc.textContent = "暂无成交"; npc.style.color = "var(--dim)";
+    nfc.textContent = "";
+  }
+  // 日盘
+  var d = s.day || { n: 0, net: null, fee: null, points: null };
+  var dl = document.getElementById("day_line");
+  var dpc = document.getElementById("day_pnl");
+  var dfc = document.getElementById("day_fee");
+  if (d.n > 0) {
+    dl.textContent = "日盘 09:00-15:00 · " + d.n + " 笔";
+    var dp = fmtNet(d.net);
+    dpc.textContent = dp.txt; dpc.style.color = dp.cls;
+    dfc.textContent = "手续费 " + (d.fee || 0).toFixed(2) + "　折合 " + (d.points || 0).toFixed(1) + " 点";
+  } else {
+    dl.textContent = "日盘: 暂无成交";
+    dpc.textContent = "--"; dpc.style.color = "var(--dim)";
+    dfc.textContent = "";
+  }
+}
+
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  });
+}
+
+function renderMemos(memos){
+  memoState = (memos || []).slice(0, 3);
+  var box = document.getElementById("memo_list");
+  if (!memoState.length) { box.innerHTML = ""; return; }
+  box.innerHTML = memoState.map(function(t, idx){
+    var m = t.match(/^(买|卖)(.*?)(\d+)\s*手$/);
+    var inner;
+    if (m) {
+      var c = m[1] === "买" ? "var(--red)" : "var(--green)";
+      inner = '<span class="side" style="color:' + c + '">' + m[1] + '</span>' +
+        '<span class="px">' + esc(m[2]) + '</span><span class="lot">' + esc(m[3]) + '手</span>';
+    } else {
+      inner = '<span class="px">' + esc(t) + '</span>';
+    }
+    return '<div class="memo" data-idx="' + idx + '">' + inner + ' <span class="x">✕</span></div>';
+  }).join("");
+}
+
+function saveMemos(arr, cb){
+  var cbName = "gas_save_" + Date.now();
+  var done = false;
+  var s = document.createElement("script");
+  function cleanup(){ if (!done) { done = true; delete window[cbName]; if (s.parentNode) s.parentNode.removeChild(s); } }
+  var timer = setTimeout(function(){ cleanup(); cb && cb({ ok: false, error: "timeout" }); }, 8000);
+  window[cbName] = function(data){ clearTimeout(timer); cleanup(); cb && cb(data); };
+  s.onerror = function(){ clearTimeout(timer); cleanup(); cb && cb({ ok: false, error: "net" }); };
+  var notes = encodeURIComponent(JSON.stringify(arr.slice(0, 3)));
+  s.src = GAS_URL + (GAS_URL.indexOf("?") >= 0 ? "&" : "?") +
+    "action=savememo&key=" + MEMO_KEY + "&notes=" + notes + "&callback=" + cbName + "&t=" + Date.now();
+  document.body.appendChild(s);
+}
+
+function commitMemos(arr, cb){
+  saveMemos(arr, function(res){
+    if (res && res.ok) { memoState = res.memos || []; renderMemos(memoState); }
+    else { alert("备忘保存失败，请重试"); }
+    cb && cb(res);
+  });
+}
+
+function bindMemoEvents(){
+  var add = document.getElementById("memo_add");
+  var form = document.getElementById("memo_form");
+  var input = document.getElementById("memo_input");
+  var ok = document.getElementById("memo_ok");
+  var cancel = document.getElementById("memo_cancel");
+  var box = document.getElementById("memo_list");
+
+  add.addEventListener("click", function(){
+    if (memoState.length >= 3) { alert("最多 3 条备忘"); return; }
+    form.style.display = "flex"; add.style.display = "none";
+    input.value = ""; input.focus();
+  });
+  cancel.addEventListener("click", function(){
+    form.style.display = "none"; add.style.display = "block";
+  });
+  ok.addEventListener("click", function(){
+    var t = input.value.trim();
+    if (!t) return;
+    if (memoState.length >= 3) { alert("最多 3 条备忘"); return; }
+    commitMemos(memoState.concat([t]), function(){
+      form.style.display = "none"; add.style.display = "block";
+    });
+  });
+  input.addEventListener("keydown", function(e){ if (e.key === "Enter") ok.click(); });
+  box.addEventListener("click", function(e){
+    var x = e.target.closest(".x");
+    if (!x) return;
+    var row = e.target.closest(".memo");
+    var idx = parseInt(row.getAttribute("data-idx"), 10);
+    if (isNaN(idx)) return;
+    var arr = memoState.slice(); arr.splice(idx, 1);
+    commitMemos(arr);
+  });
+}
+
+function renderBoards(boards){
+  var html = "";
+  boards.forEach(function(r){
+    var c = r.up ? "up" : "down";
+    var rc = (r.refUp === false) ? "down" : "up";
+    var ref = r.ref ? '<span class="ref ' + rc + '">' + r.ref + '</span>' : "";
+    html += '<tr>' +
+      '<td class="l"><span class="nm">' + r.name + '</span>' + ref + '</td>' +
+      '<td class="r price">' + r.price + '</td>' +
+      '<td class="r ' + c + '">' + r.chg + '</td>' +
+      '<td class="r ' + c + '">' + r.pct + '</td>' +
+    '</tr>';
+  });
+  document.getElementById("board").innerHTML = html;
+  var ag = boards.filter(function(x){return x.key==="AG";})[0];
+  if (ag) document.getElementById("ag_price").textContent = ag.price;
+}
+
+function renderMacro(list){
+  var box = document.getElementById("macro_list");
+  if (!list || !list.length) { box.innerHTML = '<div class="mrow"><span class="ev">暂无重磅公布</span></div>'; return; }
+  box.innerHTML = list.map(function(m){
+    var cls = m.tag === "利多" ? "tag-l" : m.tag === "利空" ? "tag-d" : "tag-n";
+    var tag = m.tag ? ' <span class="' + cls + '">[' + esc(m.tag) + ']</span>' : "";
+    var pub = "已公布: " + esc(m.actual || "--") + esc(m.unit || "") +
+      (m.consensus ? " (预期" + esc(m.consensus) + esc(m.unit || "") + ")" : "");
+    return '<div class="mrow"><span class="ev">' + esc(m.name) + tag + '</span><span class="pub">' + pub + '</span></div>';
+  }).join("");
+}
+
+function applyData(data){
+  if (!data) data = FALLBACK;
+  renderFund(data.fund || {});
+  renderLatest(data.latest);
+  renderMemos(data.memos || []);
+  renderCommission(data.commission);
+  renderSummary(data.summary);
+  renderBoards(data.boards || FALLBACK.boards);
+  renderMacro(data.macro || FALLBACK.macro);
+}
+
+function loadData(){
+  if (!GAS_URL) { applyData(FALLBACK); return; }
+  var cb = "gas_cb_" + Date.now();
+  var done = false;
+  var s = document.createElement("script");
+  function cleanup(){ if (!done) { done = true; delete window[cb]; if (s.parentNode) s.parentNode.removeChild(s); } }
+  var timer = setTimeout(function(){ cleanup(); applyData(FALLBACK); }, 8000);
+  window[cb] = function(data){ clearTimeout(timer); cleanup(); applyData(data); };
+  s.onerror = function(){ clearTimeout(timer); cleanup(); applyData(FALLBACK); };
+  s.src = GAS_URL + (GAS_URL.indexOf("?") >= 0 ? "&" : "?") + "callback=" + cb + "&t=" + Date.now();
+  document.body.appendChild(s);
+}
+
+function tick(){
+  var d = new Date();
+  var p = function(n){ return String(n).padStart(2,"0"); };
+  document.getElementById("clock").textContent = p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());
+  var week = ["星期日","星期一","星期二","星期三","星期四","星期五","星期六"][d.getDay()];
+  document.getElementById("date").textContent = d.getFullYear()+"年"+p(d.getMonth()+1)+"月"+p(d.getDate())+"日 "+week;
+}
+tick();
+setInterval(tick, 1000);
+bindMemoEvents();
+loadData();
+</script>
+</body>
+</html>

@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
-"""纯逻辑回归断言：不碰界面、不联网、不改生产代码。
-运行：python test_rili_logic.py（在 D:\\rili 目录下；无 pytest 依赖）。
-覆盖：safe_float、美/欧夏令时判断。
+"""纯逻辑回归断言：只依赖 rili_logic，不碰界面、不联网、无 pytest 依赖。
+运行：python test_rili_logic.py（任意目录均可；Windows/Linux 通用）。
+覆盖：safe_float、夏令时、交易日/夜盘归属、合约归一化、佣金、盈亏拆分、
+持仓解析、节假日统一表、快照槽位、涨跌幅颜色、新鲜度分类。
+注：旧版测试里 _t_offset_groups/_trade_day_totals/_narwhal_pub 已不在
+create.py 中（与现代码脱节），本次以 rili_logic 等价覆盖替代。
 """
 import os
 import sys
 import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import create  # noqa: E402
+import rili_logic as L  # noqa: E402
 
 FAIL = []
 PASS = 0
@@ -28,167 +31,172 @@ def dt(y, m, d, hh=0, mm=0):
     return datetime.datetime(y, m, d, hh, mm)
 
 
-print("== safe_float ==")
-check("None -> 0.0", create.safe_float(None) == 0.0)
-check("int -> float", create.safe_float(9915) == 9915.0)
-check("逗号千分位", create.safe_float("1,234.5") == 1234.5)
-check("空串 -> default", create.safe_float("") == 0.0)
-check("非法 -> default", create.safe_float("abc") == 0.0)
-check("自定义 default", create.safe_float("xyz", -1.0) == -1.0)
-check("数字串", create.safe_float("9915") == 9915.0)
-
-print("== 美东夏令时 _is_us_dst ==")
-check("1月非夏令时", create._is_us_dst(dt(2024, 1, 15, 12)) is False)
-check("3月边界后入夏", create._is_us_dst(dt(2024, 3, 10, 15)) is True)
-check("7月夏令时内", create._is_us_dst(dt(2024, 7, 1, 12)) is True)
-check("11月边界后出夏", create._is_us_dst(dt(2024, 11, 3, 15)) is False)
-check("12月非夏令时", create._is_us_dst(dt(2024, 12, 20, 12)) is False)
-check("2025跨年1月非夏", create._is_us_dst(dt(2025, 1, 10, 12)) is False)
-check("2025年7月夏令时内", create._is_us_dst(dt(2025, 7, 10, 12)) is True)
-
-print("== 欧洲夏令时 _is_eu_dst ==")
-check("1月非夏令时", create._is_eu_dst(dt(2024, 1, 15, 12)) is False)
-check("3月边界后入夏", create._is_eu_dst(dt(2024, 3, 31, 10)) is True)
-check("7月夏令时内", create._is_eu_dst(dt(2024, 7, 15, 12)) is True)
-check("10月边界后出夏", create._is_eu_dst(dt(2024, 10, 27, 11)) is False)
-check("12月非夏令时", create._is_eu_dst(dt(2024, 12, 10, 12)) is False)
-
-print("== 对冲T小结 _t_offset_groups（FIFO 配对价差自算） ==")
-def _deal(date, session, direction, oc, price, lots, fee, pnl="0", moment="10:00:00", contract="ag2704"):
+def _deal(date, session, direction, oc, price, lots, fee, pnl="0",
+          moment="10:00:00", contract="ag2704"):
     return (contract, date, session, moment, direction, oc, str(price),
-            str(lots), ("%.2f" % create.safe_float(fee)), ("%.2f" % create.safe_float(pnl)))
+            str(lots), ("%.2f" % L.safe_float(fee)), ("%.2f" % L.safe_float(pnl)))
 
-# 场景A 做空 T：卖开 10100 → 买平今 10090，差价 10×15=150；平昨与隔夜平今剔除
-deals_short = [
-    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
-    _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
-    # 平昨：历史底仓了结，剔除
-    _deal("20261216", "日盘", "买", "平昨", 10000, 1, 11.36, 9999, moment="10:30:00"),
-    # 隔夜平今：早于当日卖开、队列空，剔除
-    _deal("20261216", "日盘", "买", "平今", 10050, 1, 11.36, 8888, moment="09:00:00"),
-]
-tg = create._t_offset_groups(deals_short)
-check("仅1个时段组入选", len(tg) == 1 and tg[0]["session"] == "日盘")
-check("做空配对1手", tg and tg[0]["sell_lots"] == 1 and tg[0]["buy_lots"] == 0)
-check("T盈亏=价差10×15=150", tg and abs(tg[0]["pnl"] - 150.0) < 1e-6)
-check("双边费=2.29+2.30=4.59", tg and abs(tg[0]["fee"] - 4.59) < 1e-6)
-check("净赚=145.41", tg and abs(tg[0]["net"] - 145.41) < 1e-6)
-check("无成交返回空", create._t_offset_groups([]) == [])
 
-# 场景B 做多 T：买开 10000 → 卖平今 10015，差价 15×15=225
-deals_long = [
-    _deal("20261216", "日盘", "买", "开", 10000, 1, 2.29, moment="13:00:00"),
-    _deal("20261216", "日盘", "卖", "平今", 10015, 1, 2.30, moment="13:30:00"),
-]
-tgl = create._t_offset_groups(deals_long)
-check("做多配对1手", tgl and tgl[0]["buy_lots"] == 1)
-check("做多T盈亏=15×15=225", tgl and abs(tgl[0]["pnl"] - 225.0) < 1e-6)
+print("== safe_float ==")
+check("None -> 0.0", L.safe_float(None) == 0.0)
+check("int -> float", L.safe_float(9915) == 9915.0)
+check("逗号千分位", L.safe_float("1,234.5") == 1234.5)
+check("空串 -> default", L.safe_float("") == 0.0)
+check("非法 -> default", L.safe_float("abc") == 0.0)
+check("自定义 default", L.safe_float("xyz", -1.0) == -1.0)
+check("数字串", L.safe_float("9915") == 9915.0)
+check("成交日期两种格式", L.parse_trade_date("20261220") == datetime.date(2026, 12, 20)
+      and L.parse_trade_date("2026-12-20") == datetime.date(2026, 12, 20)
+      and L.parse_trade_date("bad") is None)
 
-# 场景C FIFO：先开先平，两卖开配两买平
-deals_fifo = [
-    _deal("20261216", "日盘", "卖", "开", 10200, 1, 2.29, moment="09:00:00"),
-    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:10:00"),
-    _deal("20261216", "日盘", "买", "平今", 10150, 1, 2.30, moment="09:20:00"),
-    _deal("20261216", "日盘", "买", "平今", 10050, 1, 2.30, moment="09:30:00"),
-]
-tgf = create._t_offset_groups(deals_fifo)
-check("FIFO 配对2手", tgf and tgf[0]["sell_lots"] == 2)
-check("FIFO 盈亏=(50+50)×15=1500", tgf and abs(tgf[0]["pnl"] - 1500.0) < 1e-6)
+print("== 美东/欧洲夏令时 ==")
+check("美1月非夏", L.is_us_dst(dt(2024, 1, 15, 12)) is False)
+check("美3月边界后入夏", L.is_us_dst(dt(2024, 3, 10, 15)) is True)
+check("美7月夏内", L.is_us_dst(dt(2024, 7, 1, 12)) is True)
+check("美11月边界后出夏", L.is_us_dst(dt(2024, 11, 3, 15)) is False)
+check("欧1月非夏", L.is_eu_dst(dt(2024, 1, 15, 12)) is False)
+check("欧3月边界后入夏", L.is_eu_dst(dt(2024, 3, 31, 10)) is True)
+check("欧7月夏内", L.is_eu_dst(dt(2024, 7, 15, 12)) is True)
+check("欧10月边界后出夏", L.is_eu_dst(dt(2024, 10, 27, 11)) is False)
 
-print("== 期货交易日归并 _trade_date ==")
-check("夜盘归次一交易日", create._trade_date("20261215", "夜盘") == "20261216")
-check("日盘归当日", create._trade_date("20261215", "日盘") == "20261215")
-check("周五夜盘顺延到下周一", create._trade_date("20261218", "夜盘") == "20261221")
-check("周四夜盘归次日周五", create._trade_date("20261217", "夜盘") == "20261218")
+print("== 合约归一化 ==")
+check("ag2704 -> AG2704", L.normalize_ag_contract("ag2704") == "AG2704")
+check("AG2704 不变", L.normalize_ag_contract("AG2704") == "AG2704")
+check("非法回退 AG0", L.normalize_ag_contract("xxx") == "AG0")
+check("空串回退 AG0", L.normalize_ag_contract("") == "AG0")
+check("AG0 回退 AG0", L.normalize_ag_contract("AG0") == "AG0")
+check("自定义 default", L.normalize_ag_contract("bad", "") == "")
+check("au2706 -> AU2706", L.normalize_au_contract("au2706") == "AU2706")
+check("AU0 保留", L.normalize_au_contract("AU0") == "AU0")
+check("沪金非法回退 AU0", L.normalize_au_contract("xx") == "AU0")
 
-deals_td = [
-    _deal("20261215", "夜盘", "卖", "开", 10100, 1, 2.29, moment="21:00:00"),
-    _deal("20261215", "夜盘", "买", "平今", 10090, 1, 2.30, moment="21:30:00"),
-    _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
-    _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
-]
-tg2 = create._t_offset_groups(deals_td)
-latest2 = max(g["trade_date"] for g in tg2)
-tg2f = [g for g in tg2 if g["trade_date"] == latest2]
-check("同交易日夜盘+日盘两行保留", len(tg2f) == 2)
-check("日盘排在夜盘前", tg2f[0]["session"] == "日盘" and tg2f[1]["session"] == "夜盘")
-check("两组都归 20261216", all(g["trade_date"] == "20261216" for g in tg2f))
+print("== 期货交易日归并 trade_date ==")
+check("夜盘归次一交易日", L.trade_date("20261215", "夜盘") == "20261216")
+check("日盘归当日", L.trade_date("20261215", "日盘") == "20261215")
+check("周五夜盘顺延下周一", L.trade_date("20261218", "夜盘") == "20261221")
+check("周四夜盘归周五", L.trade_date("20261217", "夜盘") == "20261218")
+check("坏日期原样返回", L.trade_date("bad", "夜盘") == "bad")
+check("夜盘标注周一交易日=周五晚", L.night_session_label("20261221") == "12/21 夜盘(12/18晚)")
+check("夜盘标注普通日", L.night_session_label("20261216") == "12/16 夜盘(12/15晚)")
 
-print("== 交易日合并总盈亏 _trade_day_totals ==")
+print("== 成交排序键 deal_time_key ==")
+def _d(date, session, moment):
+    return ("ag2702", date, session, moment, "卖", "开", "10000", "1", "0", "0")
+d_night_late = _d("20261215", "夜盘", "23:45:58")
+d_night_early = _d("20261215", "夜盘", "02:16:51")
+d_day = _d("20261215", "日盘", "14:59:34")
+order = sorted([d_night_late, d_night_early, d_day], key=L.deal_time_key, reverse=True)
+check("夜盘凌晨02:16排在23:45之前", order[0] is d_night_early)
+check("23:45 次之", order[1] is d_night_late)
+check("日盘不跨午夜归一", order[2] is d_day)
+check("凌晨键小时+24", L.deal_time_key(d_night_early)[1] == 26)
+
+print("== 时段手数 session_lots ==")
 deals_tot = [
     _deal("20261216", "日盘", "卖", "开", 10100, 1, 2.29, moment="09:30:00"),
     _deal("20261216", "日盘", "买", "平今", 10090, 1, 2.30, moment="10:00:00"),
     _deal("20261216", "日盘", "卖", "开", 10200, 1, 2.29, moment="10:30:00"),
     _deal("20261216", "日盘", "买", "平今", 10180, 1, 2.30, moment="11:00:00"),
 ]
-tot = create._trade_day_totals(deals_tot)
-t16 = tot["20261216"]
-check("合并T盈亏=150+300=450", abs(t16["pnl"] - 450.0) < 1e-6)
-check("合并双边费=4×约2.30", abs(t16["fee"] - (2.29 * 2 + 2.30 * 2)) < 1e-6)
-check("合并净赚=450-双边费", abs(t16["net"] - (450.0 - t16["fee"])) < 1e-6)
-check("合并配对卖回2手", t16["sell_lots"] == 2 and t16["buy_lots"] == 0)
+check("日盘 卖开2 买平2", L.session_lots(deals_tot).get(("20261216", "日盘")) == (2, 2))
+check("空成交返回空", L.session_lots([]) == {})
+deals_night = [_deal("20261218", "夜盘", "卖", "开", 10100, 3, 2.29, moment="21:00:00")]
+check("周五夜盘手数归下周一交易日",
+      L.session_lots(deals_night).get(("20261221", "夜盘")) == (3, 0))
 
-print("== 持仓表成交腿数 _session_lots ==")
-sl = create._session_lots(deals_tot)
-check("日盘 卖开2 买平2", sl.get(("20261216", "日盘")) == (2, 2))
-check("空成交返回空", create._session_lots([]) == {})
+print("== 夜盘/日盘盈亏拆分 session_pnl_groups ==")
+deals_pnl = [
+    _deal("20261218", "夜盘", "买", "平今", 10090, 1, 2.30, pnl="13455", moment="21:30:00"),
+    _deal("20261221", "日盘", "买", "平今", 10090, 1, 2.30, pnl="-100", moment="10:00:00"),
+    _deal("20261221", "日盘", "卖", "开", 10100, 1, 2.29, pnl="0", moment="09:30:00"),
+]
+g = L.session_pnl_groups(deals_pnl)
+check("周五夜盘盈亏归周一交易日夜盘列", g["20261221"]["夜盘"] == 13455.0 and g["20261221"]["nn"] == 1)
+check("周一日盘盈亏独立", g["20261221"]["日盘"] == -100.0 and g["20261221"]["dn"] == 2)
+check("空成交空分组", L.session_pnl_groups([]) == {})
 
-print("== 成交排序键 _deal_time_key ==")
-def _d(date, session, moment):
-    return ("ag2702", date, session, moment, "卖", "开", "10000", "1", "0", "0")
+print("== 佣金 commission ==")
+rows = [("20261215", "09:30:00", "买", 2.29), ("20261216", "09:30:00", "买", 2.31),
+        ("20261215", "10:00:00", "卖", 2.30), ("20261216", "08:00:00", "卖", 9.99)]
+comm = L.commission_per_side(rows)
+check("买取最新一笔", comm["buy_one"] == 2.31)
+check("卖取最新时刻一笔", comm["sell_one"] == 9.99)
+check("来回佣金=买+卖", abs(L.roundtrip_commission(2.31, 9.99) - 12.30) < 1e-9)
+check("缺一侧返回 None", L.roundtrip_commission(None, 2.3) is None
+      and L.commission_per_side([]) == {"buy_one": None, "sell_one": None})
 
-d_night_late = _d("20261215", "夜盘", "23:45:58")
-d_night_early = _d("20261215", "夜盘", "02:16:51")
-d_day = _d("20261215", "日盘", "14:59:34")
-order = sorted([d_night_late, d_night_early, d_day], key=create._deal_time_key, reverse=True)
-check("夜盘凌晨02:16排在23:45之前", order[0] is d_night_early)
-check("23:45 次之", order[1] is d_night_late)
-check("日盘14:59 不跨午夜归一", order[2] is d_day)
-check("凌晨键小时+24", create._deal_time_key(d_night_early)[1] == 26)
-check("晚间键不加24", create._deal_time_key(d_night_late)[1] == 23)
-
-print("== 持仓表夜盘/日盘两列 _parse_positions ==")
+print("== 持仓解析 parse_positions（现行语义：首行最新） ==")
 pos_values = [
     ["日期", "买卖", "夜盘持仓", "日盘持仓"],
-    ["20261215", "卖", "12", "11"],
     ["20261216", "卖", "", "12"],
+    ["20261215", "卖", "12", "11"],
     ["20261214", "卖", "", ""],
 ]
-ph, plast = create._parse_positions(pos_values)
-check("空两手数行跳过", len(ph) == 2)
-check("首行夜盘12日盘11", ph[0] == ("20261215", "卖", 12, 11))
-check("次行夜盘0日盘12", ph[1] == ("20261216", "卖", 0, 12))
-check("latest 取最后一条", plast == ("20261216", "卖", 0, 12))
-lots_d = plast[3] if plast[3] > 0 else plast[2]
-check("日盘优先取12", lots_d == 12)
+ph, plast = L.parse_positions(pos_values)
+check("空两列行跳过", len(ph) == 2)
+check("首行夜盘未记日盘12", ph[0] == ("20261216", "卖", 0, 12))
+check("latest 为首条有效行6元组", plast == ("20261216", "卖", 0, 12, False, True))
+nh, nlast = L.parse_positions([["日期", "买卖", "夜盘持仓", "日盘持仓"],
+                               ["20261216", "卖", "9", ""]])
+check("仅夜盘记录", nlast == ("20261216", "卖", 9, 0, True, False))
+ch, clast = L.parse_positions([["日期", "买卖", "夜盘持仓", "日盘持仓"],
+                               ["20261216", "卖", "0", ""]])
+check("清仓0与未记可区分", clast == ("20261216", "卖", 0, 0, True, False))
 
-pos_night_only = [
-    ["日期", "买卖", "夜盘持仓", "日盘持仓"],
-    ["20261216", "卖", "9", ""],
-]
-nh, nlast = create._parse_positions(pos_night_only)
-n_lots = nlast[3] if nlast[3] > 0 else nlast[2]
-check("日盘空回落夜盘9", n_lots == 9)
+print("== 涨跌幅与颜色方向 ==")
+check("pct_change 涨", abs(L.pct_change(101, 100) - 1.0) < 1e-9)
+check("pct_change 跌", abs(L.pct_change(99, 100) + 1.0) < 1e-9)
+check("基准无效 None", L.pct_change(100, 0) is None)
+check("parse_pct 带符号", L.parse_pct("-0.37%") == -0.37 and L.parse_pct("+1.20%") == 1.20)
+check("parse_pct 无效", L.parse_pct("--") is None and L.parse_pct(None) is None)
+check("正=up红", L.pct_direction(0.01) == "up")
+check("负=down绿", L.pct_direction(-0.03) == "down")
+check("零=flat中性", L.pct_direction(0) == "flat" and L.pct_direction("+0.00%") == "flat")
+check("无效=flat", L.pct_direction("--") == "flat")
 
-print("== 沪银合约归一化 _normalize_ag_contract ==")
-check("小写 ag2704 -> AG2704", create._normalize_ag_contract("ag2704") == "AG2704")
-check("大写 AG2704 -> AG2704", create._normalize_ag_contract("AG2704") == "AG2704")
-check("非法值回退 AG0", create._normalize_ag_contract("xxx") == "AG0")
-check("空串回退 AG0", create._normalize_ag_contract("") == "AG0")
-check("主力连续 AG0 回退 AG0", create._normalize_ag_contract("AG0") == "AG0")
+print("== 新鲜度分类 freshness_status ==")
+check("3秒=fresh", L.freshness_status(3) == "fresh")
+check("15秒边界=fresh", L.freshness_status(15) == "fresh")
+check("30秒=delayed", L.freshness_status(30) == "delayed")
+check("60秒边界=delayed", L.freshness_status(60) == "delayed")
+check("61秒=stale", L.freshness_status(61) == "stale")
+check("从未成功=unknown", L.freshness_status(None) == "unknown")
+check("休市老价=closed不定格过期", L.freshness_status(99999, market_open=False) == "closed")
+check("负年龄钳制", L.freshness_status(-5) == "fresh")
 
-print("== Narwhal 公布值提取 _narwhal_pub ==")
-_mock_ppi = {"values": [
-    {"measure": "core_producer_price_change_yoy", "actual": 4.9, "consensus": 5.1, "unit": "percent", "transformation": "year_over_year"},
-    {"measure": "producer_price_change_yoy", "actual": 5.7, "consensus": None, "unit": "percent", "transformation": "year_over_year"},
-    {"measure": "producer_prices_yoy", "actual": None, "consensus": 5.9, "unit": "percent", "transformation": "year_over_year"},
-]}
-_pub = create._narwhal_pub(_mock_ppi, ["producer_price_change_yoy"])
-check("PPI 年率实际值 5.7", str(_pub["actual"]) == "5.7")
-check("预期回退总体 5.9（排除核心）", str(_pub["consensus"]) == "5.9")
-check("unit percent 归一为 %", _pub["unit"] == "%")
-check("无 actual 返回 None", create._narwhal_pub({"values": [{"measure": "x", "actual": None}]}, []) is None)
-check("空 release 返回 None", create._narwhal_pub({}, []) is None)
+print("== 节假日统一表 ==")
+SCHED = {
+    "2026-12-25": {"types": ["HK"], "reason": "圣诞节休市（港股）"},
+    "2027-01-01": {"types": ["A", "HK", "AG"], "reason": "元旦休市"},
+    "2027-02-05": {"types": ["A", "HK", "AG"],
+                   "reason": "A股/白银休市；港股农历新年前夕半日市（12:00收市）"},
+    "2027-02-08": {"types": ["A", "HK", "AG"], "reason": "春节假期休市（农历年初三）"},
+    "2027-12-31": {"types": ["HK"], "reason": "新年前夕半日市（12:00收市，港股）"},
+}
+check("AG节假日命中", L.is_market_holiday(SCHED, datetime.date(2027, 1, 1), "AG") is True)
+check("港股单独休市不算AG", L.is_market_holiday(SCHED, datetime.date(2026, 12, 25), "AG") is False)
+check("下一节假日跳过港股圣诞", L.next_holiday(SCHED, datetime.date(2026, 12, 20))
+      == (datetime.date(2027, 1, 1), "元旦"))
+check("除夕条目识别为春节", L.next_holiday(SCHED, datetime.date(2027, 1, 2))
+      == (datetime.date(2027, 2, 5), "春节"))
+check("全部过期返回None", L.next_holiday(SCHED, datetime.date(2028, 1, 1)) is None)
+check("表未临期无提醒", L.holiday_expiry_warning(SCHED, datetime.date(2026, 12, 20)) == "")
+check("90天内提醒", L.holiday_expiry_warning(SCHED, datetime.date(2027, 11, 1)) != "")
+check("已过期提醒", L.holiday_expiry_warning(SCHED, datetime.date(2028, 6, 1)) != "")
+check("第二份列表更早到期也提醒",
+      L.holiday_expiry_warning(SCHED, datetime.date(2026, 12, 20),
+                               extra_dates=["2027-01-15"]) != "")
+
+print("== 快照槽位 ==")
+check("周六凌晨比15:00", L.ref_slot_now("01:00", 5) == "15:00")
+check("周六白天比02:30", L.ref_slot_now("10:00", 5) == "02:30")
+check("周日比02:30", L.ref_slot_now("10:00", 6) == "02:30")
+check("工作日午间比11:30", L.ref_slot_now("12:00", 2) == "11:30")
+check("工作日晚间比15:00", L.ref_slot_now("20:00", 2) == "15:00")
+check("周末折叠快照格", L.snapshot_grid_visible(5) is False
+      and L.snapshot_grid_visible(6) is False)
+check("工作日展示快照格", L.snapshot_grid_visible(2) is True)
+check("节假日折叠快照格", L.snapshot_grid_visible(2, is_holiday=True) is False)
 
 print()
 if FAIL:

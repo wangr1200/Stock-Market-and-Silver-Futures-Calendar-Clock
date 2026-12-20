@@ -14,6 +14,7 @@ a = Analysis(
         "google.auth.transport.requests",
         "cachetools",
         "rsa",
+        "rili_logic",
     ],
     hookspath=[],
     hooksconfig={},

@@ -1,0 +1,414 @@
+# -*- coding: utf-8 -*-
+"""rili 纯逻辑模块：不依赖 PyQt / 网络 / Windows API，可独立单测。
+
+create.py 从这里导入并以原名再导出（safe_float、_trade_date 等），
+保证旧调用点与旧测试的命名不变。PyInstaller onedir 打包时本文件与
+create.py 同目录，普通 import 即可。
+"""
+import datetime
+import re
+
+DEFAULT_AG_CONTRACT = "AG0"
+DEFAULT_AU_CONTRACT = "AU0"
+DEFAULT_AG_MULTIPLIER = 15.0
+
+# 面板五时点快照槽位（沪银/伦敦银）
+SNAP_SLOTS = ["02:30", "09:00", "11:30", "15:00", "21:00"]
+
+# 行情新鲜度阈值（秒）：行情线程约 3 秒一轮
+FRESH_MAX_AGE = 15.0
+DELAYED_MAX_AGE = 60.0
+
+
+# ---------------------------------------------------------------- 数值/合约
+def safe_float(val, default=0.0):
+    try:
+        if val is None:
+            return default
+        if isinstance(val, (int, float)):
+            return float(val)
+        s = str(val).replace(',', '').strip()
+        if not s:
+            return default
+        return float(s)
+    except Exception:
+        return default
+
+
+def parse_trade_date(s):
+    """成交日期解析：兼容 %Y%m%d 与 %Y-%m-%d，解析失败返回 None。"""
+    if not s:
+        return None
+    s = str(s).strip()
+    for fmt in ("%Y%m%d", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    return None
+
+
+def normalize_ag_contract(raw, default=DEFAULT_AG_CONTRACT):
+    """归一化沪银合约：ag2704/AG2704 -> AG2704；非法值或主力连续 AG0 之外的脏值回退默认。"""
+    c = str(raw or "").strip().upper()
+    if re.match(r"^AG\d{4}$", c):
+        return c
+    return default
+
+
+def normalize_au_contract(raw, default=DEFAULT_AU_CONTRACT):
+    """归一化沪金合约：au2706 -> AU2706；AU0 主力连续保留；非法回退默认。"""
+    c = str(raw or "").strip().upper()
+    if re.match(r"^AU\d{4}$", c) or c == "AU0":
+        return c
+    return default
+
+
+def pct_change(cur, base):
+    """涨跌幅百分比数值；基准无效返回 None。"""
+    cur = safe_float(cur, 0.0)
+    base = safe_float(base, 0.0)
+    if cur <= 0 or base <= 0:
+        return None
+    return (cur - base) / base * 100.0
+
+
+def parse_pct(val):
+    """解析 '+1.23%' / '-0.37%' / 数值 -> float；解析失败返回 None。"""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace('%', '').replace(',', '')
+    if not s or s == '--':
+        return None
+    try:
+        return float(s)
+    except Exception:
+        return None
+
+
+def pct_direction(val):
+    """涨跌方向：'up' 红 / 'down' 绿 / 'flat' 中性（0 或无效）。"""
+    v = parse_pct(val)
+    if v is None or v == 0:
+        return 'flat'
+    return 'up' if v > 0 else 'down'
+
+
+# ---------------------------------------------------------------- 夏令时
+def is_us_dst(dt):
+    year = dt.year
+    march_1 = datetime.datetime(year, 3, 1)
+    march_second_sunday = 1 + (6 - march_1.weekday()) % 7 + 7
+    dst_start = datetime.datetime(year, 3, march_second_sunday, 14, 0)
+    nov_1 = datetime.datetime(year, 11, 1)
+    nov_first_sunday = 1 + (6 - nov_1.weekday()) % 7
+    dst_end = datetime.datetime(year, 11, nov_first_sunday, 14, 0)
+    return dst_start <= dt < dst_end
+
+
+def is_eu_dst(dt):
+    year = dt.year
+    march_31 = datetime.datetime(year, 3, 31)
+    march_last_sunday = 31 - (march_31.weekday() + 1) % 7
+    dst_start = datetime.datetime(year, 3, march_last_sunday, 9, 0)
+    oct_31 = datetime.datetime(year, 10, 31)
+    oct_last_sunday = 31 - (oct_31.weekday() + 1) % 7
+    dst_end = datetime.datetime(year, 10, oct_last_sunday, 10, 0)
+    return dst_start <= dt < dst_end
+
+
+# ---------------------------------------------------------------- 交易日/时段
+def next_workday(dt):
+    """日期顺延到下一工作日：周六 +2 天到周一，周日 +1 天到周一，其余不动。"""
+    w = dt.weekday()
+    if w == 5:
+        dt += datetime.timedelta(days=2)
+    elif w == 6:
+        dt += datetime.timedelta(days=1)
+    return dt
+
+
+def trade_date(date, session):
+    """期货交易日还原：夜盘（前一晚 21:00 起）归次一交易日，跳过周末；日盘归当日。
+    date 为台账留存的 YYYYMMDD 自然日。"""
+    try:
+        dt = datetime.datetime.strptime(str(date), "%Y%m%d")
+        if session == "夜盘":
+            dt = next_workday(dt + datetime.timedelta(days=1))
+        return dt.strftime("%Y%m%d")
+    except Exception:
+        return date
+
+
+def deal_time_key(d):
+    """成交排序键：夜盘跨午夜，凌晨 00:00–02:30 归一到当晚 21:00 之后（小时 +24）。"""
+    try:
+        date = str(d[1]).strip()
+        session = str(d[2]).strip() if len(d) > 2 else ""
+        hh, mm, ss = str(d[3]).strip().split(":")
+        hh, mm, ss = int(hh), int(mm), int(ss)
+        if session == "夜盘" and hh < 3:
+            hh += 24
+        return (date, hh, mm, ss)
+    except Exception:
+        return ("", -1, -1, -1)
+
+
+def session_lots(deals):
+    """按 (期货交易日, 时段) 聚合卖开/买平手数。返回 {(trade_date, session): (sell, buy)}。"""
+    agg = {}
+    for d in deals:
+        try:
+            date = str(d[1]).strip()
+            session = str(d[2]).strip() or "未知"
+            trade = trade_date(date, session)
+            direction = str(d[4]).strip()
+            oc = str(d[5]).strip()
+            lots = safe_float(d[7])
+        except Exception:
+            continue
+        if direction not in ("买", "卖"):
+            continue
+        cell = agg.setdefault((trade, session), [0.0, 0.0])
+        if direction == "卖" and oc == "开":
+            cell[0] += lots
+        elif direction == "买" and oc in ("平今", "平昨"):
+            cell[1] += lots
+    return {k: (int(v[0]), int(v[1])) for k, v in agg.items()}
+
+
+def session_pnl_groups(deals):
+    """按交易日归一化后的夜盘/日盘平仓盈亏分组。
+    返回 {交易日YYYYMMDD: {"夜盘":盈亏, "日盘":盈亏, "nn":夜盘腿数, "dn":日盘腿数}}。"""
+    groups = {}
+    for d in deals:
+        try:
+            date = str(d[1]).strip()
+            s = str(d[2]).strip()
+            pnl = float(str(d[9]).replace(",", ""))
+        except Exception:
+            continue
+        td = trade_date(date, s)
+        key = "夜盘" if s == "夜盘" else "日盘"
+        g = groups.setdefault(td, {"夜盘": 0.0, "日盘": 0.0, "nn": 0, "dn": 0})
+        g[key] += pnl
+        if key == "夜盘":
+            g["nn"] += 1
+        else:
+            g["dn"] += 1
+    return groups
+
+
+def night_session_label(trade_day_yyyymmdd):
+    """夜盘盈亏行日期标注：交易日 MM/DD 夜盘，并注明实际开盘的自然日晚。
+    例：交易日 20261221（周一）-> '12/21 夜盘(12/18晚)'（周五晚开盘）。"""
+    try:
+        td = datetime.datetime.strptime(str(trade_day_yyyymmdd), "%Y%m%d").date()
+    except Exception:
+        return str(trade_day_yyyymmdd)
+    # 夜盘自然日 = 交易日前一工作日晚：周一交易日对应上周五晚
+    prev = td - datetime.timedelta(days=1)
+    while prev.weekday() >= 5:
+        prev -= datetime.timedelta(days=1)
+    return "%02d/%02d 夜盘(%02d/%02d晚)" % (td.month, td.day, prev.month, prev.day)
+
+
+# ---------------------------------------------------------------- 台账纯解析
+def parse_positions(values):
+    """解析持仓表二维数组（含表头，表内最新在上）。
+    history 每项 (date, direction, night, day)；
+    latest 为第一条有效行 (date, direction, night, day, night_has, day_has) 或 None。"""
+    history = []
+    latest = None
+    for row in values[1:]:
+        if not row or len(row) < 2 or row[1] in (None, ""):
+            continue
+        try:
+            direction = str(row[1]).strip()
+            night_raw = str(row[2]).strip() if len(row) > 2 and row[2] is not None else ""
+            day_raw = str(row[3]).strip() if len(row) > 3 and row[3] is not None else ""
+            night_has = night_raw not in ("", "None")
+            day_has = day_raw not in ("", "None")
+            night = int(float(night_raw)) if night_has else 0
+            day = int(float(day_raw)) if day_has else 0
+        except Exception:
+            continue
+        if not night_has and not day_has:
+            continue
+        date = str(row[0]) if len(row) > 0 and row[0] is not None else ""
+        history.append((date, direction, night, day))
+        if latest is None:
+            latest = (date, direction, night, day, night_has, day_has)
+    return history, latest
+
+
+def commission_per_side(rows):
+    """rows: [(date, time, direction, fee)]；取买卖各自最新成交时刻那笔手续费。
+    返回 {"buy_one": x|None, "sell_one": y|None}。"""
+    def _latest(direction):
+        best_key = ""
+        best_fee = None
+        for date, t, d, fee in rows:
+            if d != direction:
+                continue
+            key = str(date) + " " + str(t)
+            if best_fee is None or key >= best_key:
+                best_key = key
+                best_fee = fee
+        return best_fee
+    return {"buy_one": _latest("买"), "sell_one": _latest("卖")}
+
+
+def roundtrip_commission(buy_one, sell_one):
+    """单手来回佣金 = 最新买手续费 + 最新卖手续费；任一缺失返回 None。"""
+    if buy_one is None or sell_one is None:
+        return None
+    return float(buy_one) + float(sell_one)
+
+
+# ---------------------------------------------------------------- 节假日
+def _as_date(v):
+    if isinstance(v, datetime.datetime):
+        return v.date()
+    if isinstance(v, datetime.date):
+        return v
+    try:
+        return datetime.date.fromisoformat(str(v)[:10])
+    except Exception:
+        return None
+
+
+def is_market_holiday(schedule, day, mtype):
+    d = _as_date(day)
+    if d is None:
+        return False
+    info = (schedule or {}).get(d.strftime("%Y-%m-%d"))
+    return bool(info and mtype in info.get("types", []))
+
+
+def holiday_name(reason):
+    """从休市 reason 里提取节假日名：'春节假期休市'->'春节'，'元旦休市'->'元旦'。"""
+    s = str(reason or "").strip()
+    if "农历新年前夕" in s:
+        return "春节"
+    for suf in ("假期休市", "休市", "半日市"):
+        if suf in s:
+            s = s.split(suf)[0]
+            break
+    s = s.strip(" ；;，,、")
+    # 去掉括号补充与市场限定词尾巴
+    s = re.split(r"[（(；;]", s)[0].strip()
+    return s or "节假日"
+
+
+def next_holiday(schedule, today, mtypes=("A", "AG")):
+    """从统一节假日表推导下一个节假日，返回 (date, name) 或 None。
+    只看 mtypes 命中的条目（默认 A股/白银，港股单独休市不提示）；
+    纯港股半日市不算节假日提示，A/AG 整日休市的除夕条目保留。"""
+    t = _as_date(today)
+    if t is None:
+        return None
+    best = None
+    for k, info in (schedule or {}).items():
+        d = _as_date(k)
+        if d is None or d < t:
+            continue
+        types = (info or {}).get("types", [])
+        if mtypes and not (set(types) & set(mtypes)):
+            continue
+        reason = str((info or {}).get("reason", ""))
+        if "半日市" in reason and not (set(types) & {"A", "AG"}):
+            continue
+        if best is None or d < best[0]:
+            best = (d, holiday_name(reason))
+    return best
+
+
+def schedule_max_date(schedule, extra_dates=()):
+    dates = [d for d in (_as_date(k) for k in (schedule or {}).keys()) if d]
+    dates += [d for d in (_as_date(x) for x in extra_dates) if d]
+    return max(dates) if dates else None
+
+
+def holiday_expiry_warning(schedule, today, extra_dates=(), warn_days=90):
+    """节假日表临近过期（最晚日期距今 < warn_days，或已全部过期）返回提醒文案，否则 ''。
+    extra_dates 用于同时核对第二份硬编码列表，取两者较早的最晚日期为准。"""
+    t = _as_date(today)
+    if t is None:
+        return ""
+    maxes = []
+    m = schedule_max_date(schedule)
+    if m:
+        maxes.append(m)
+    extra = [d for d in (_as_date(x) for x in extra_dates) if d]
+    if extra:
+        maxes.append(max(extra))
+    if not maxes:
+        return "节假日表为空，请更新"
+    latest = min(maxes)
+    if (latest - t).days < warn_days:
+        return "节假日表将到期，请更新"
+    return ""
+
+
+# ---------------------------------------------------------------- 快照槽位
+def ref_slot_now(hhmm, weekday):
+    """按当前时间返回应对比的上一收盘时点 slot（15:00 段跨午夜；周末锚定最近收盘）。"""
+    if weekday == 5:
+        return "15:00" if hhmm < "02:30" else "02:30"
+    if weekday == 6:
+        return "02:30"
+    if hhmm >= "15:00" or hhmm < "02:30":
+        return "15:00"
+    if "02:30" <= hhmm < "10:15":
+        return "02:30"
+    if "10:15" <= hhmm < "11:30":
+        return "10:15"
+    if "11:30" <= hhmm < "15:00":
+        return "11:30"
+    return None
+
+
+def snapshot_grid_visible(weekday, is_holiday=False):
+    """五时点快照格是否展示：周末或节假日休市时折叠（格内多为 --/定格价）。"""
+    return weekday < 5 and not is_holiday
+
+
+# ---------------------------------------------------------------- 新鲜度
+def freshness_status(age_sec, market_open=True,
+                     fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):
+    """行情新鲜度分类：
+    fresh 绿 / delayed 黄 / stale 灰（过期）/ closed 灰（休市定格）/ unknown 灰（从未成功）。"""
+    if age_sec is None:
+        return 'unknown'
+    try:
+        age = float(age_sec)
+    except Exception:
+        return 'unknown'
+    if age < 0:
+        age = 0.0
+    if not market_open:
+        return 'closed'
+    if age <= fresh_max:
+        return 'fresh'
+    if age <= delayed_max:
+        return 'delayed'
+    return 'stale'
+
+
+FRESHNESS_DOT = {
+    'fresh': '#22c55e',
+    'delayed': '#eab308',
+    'stale': '#6b7280',
+    'closed': '#6b7280',
+    'unknown': '#6b7280',
+}
+FRESHNESS_LABEL = {
+    'fresh': '实时',
+    'delayed': '延迟',
+    'stale': '已过期',
+    'closed': '休市定格',
+    'unknown': '未取到',
+}

@@ -29,6 +29,54 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QVBoxLayout,
 from PyQt5.QtCore import Qt, QTimer, QPoint, QRect, QRectF, pyqtSignal, QThread, QSize, QUrl
 from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QPainter, QIcon, QPixmap, QPen, QPolygon, QPainterPath, QLinearGradient, QFont, QTextDocument, QCloseEvent
 
+# 纯逻辑抽到 rili_logic.py（可独立单测）；此处以原名再导出，旧调用点不变。
+# PyInstaller onedir 下 rili_logic 与 create.py 同目录，普通 import 即可被收集。
+try:
+    from rili_logic import (
+        DEFAULT_AG_CONTRACT, DEFAULT_AU_CONTRACT, DEFAULT_AG_MULTIPLIER,
+        SNAP_SLOTS as _LOGIC_SNAP_SLOTS,
+        safe_float, parse_trade_date as _parse_trade_date,
+        normalize_ag_contract as _normalize_ag_contract,
+        is_us_dst as _is_us_dst, is_eu_dst as _is_eu_dst,
+        session_lots as _session_lots, deal_time_key as _deal_time_key,
+        session_pnl_groups as _session_pnl_groups,
+        night_session_label as _night_session_label,
+        parse_positions as _parse_positions,
+        commission_per_side as _commission_per_side,
+        roundtrip_commission as _roundtrip_commission,
+        pct_direction as _pct_direction,
+        is_market_holiday as _logic_is_market_holiday,
+        next_holiday as _logic_next_holiday,
+        holiday_expiry_warning as _holiday_expiry_warning,
+        ref_slot_now as _logic_ref_slot_now,
+        snapshot_grid_visible as _snapshot_grid_visible,
+        freshness_status as _freshness_status,
+        FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
+    )
+except Exception:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from rili_logic import (  # noqa: F811
+        DEFAULT_AG_CONTRACT, DEFAULT_AU_CONTRACT, DEFAULT_AG_MULTIPLIER,
+        SNAP_SLOTS as _LOGIC_SNAP_SLOTS,
+        safe_float, parse_trade_date as _parse_trade_date,
+        normalize_ag_contract as _normalize_ag_contract,
+        is_us_dst as _is_us_dst, is_eu_dst as _is_eu_dst,
+        session_lots as _session_lots, deal_time_key as _deal_time_key,
+        session_pnl_groups as _session_pnl_groups,
+        night_session_label as _night_session_label,
+        parse_positions as _parse_positions,
+        commission_per_side as _commission_per_side,
+        roundtrip_commission as _roundtrip_commission,
+        pct_direction as _pct_direction,
+        is_market_holiday as _logic_is_market_holiday,
+        next_holiday as _logic_next_holiday,
+        holiday_expiry_warning as _holiday_expiry_warning,
+        ref_slot_now as _logic_ref_slot_now,
+        snapshot_grid_visible as _snapshot_grid_visible,
+        freshness_status as _freshness_status,
+        FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
+    )
+
 def play_remind_sound():
     """归档到点提示音：先播自定义语音 wav，失败则系统提示音，再不行蜂鸣；全程异步、不弹窗、不抛异常。"""
     try:
@@ -166,42 +214,6 @@ def _save_cfg(data):
         except Exception:
             pass
         raise
-
-def safe_float(val, default=0.0):
-    try:
-        if val is None:
-            return default
-        if isinstance(val, (int, float)):
-            return float(val)
-        s = str(val).replace(',', '').strip()
-        if not s:
-            return default
-        return float(s)
-    except Exception:
-        return default
-
-def _parse_trade_date(s):
-    """成交日期解析：兼容 %Y%m%d 与 %Y-%m-%d，解析失败返回 None。"""
-    if not s:
-        return None
-    s = str(s).strip()
-    for fmt in ("%Y%m%d", "%Y-%m-%d"):
-        try:
-            return datetime.datetime.strptime(s, fmt).date()
-        except Exception:
-            continue
-    return None
-
-DEFAULT_AG_CONTRACT = "AG0"
-DEFAULT_AU_CONTRACT = "AU0"
-DEFAULT_AG_MULTIPLIER = 15.0
-
-def _normalize_ag_contract(raw, default=DEFAULT_AG_CONTRACT):
-    """归一化沪银合约：ag2704/AG2704 -> AG2704；非法值或主力连续 AG0 之外的脏值回退默认。"""
-    c = str(raw or "").strip().upper()
-    if re.match(r"^AG\d{4}$", c):
-        return c
-    return default
 
 def log_error(err, context_msg=""):
     try:
@@ -807,34 +819,6 @@ def save_memos_cloud(notes):
 POS_SHEET = "最近10日持仓"
 
 
-def _parse_positions(values):
-    """解析持仓表二维数组（含表头，表内最新在上）。history 每项 (date, direction, night, day)；
-    latest 为第一条有效行 (date, direction, night, day, night_has, day_has) 或 None。
-    night_has/day_has 标记对应列是否有记录（区分"未记"与"清仓 0"）。"""
-    history = []
-    latest = None
-    for row in values[1:]:
-        if not row or len(row) < 2 or row[1] in (None, ""):
-            continue
-        try:
-            direction = str(row[1]).strip()
-            night_raw = str(row[2]).strip() if len(row) > 2 and row[2] is not None else ""
-            day_raw = str(row[3]).strip() if len(row) > 3 and row[3] is not None else ""
-            night_has = night_raw not in ("", "None")
-            day_has = day_raw not in ("", "None")
-            night = int(float(night_raw)) if night_has else 0
-            day = int(float(day_raw)) if day_has else 0
-        except Exception:
-            continue
-        if not night_has and not day_has:
-            continue
-        date = str(row[0]) if len(row) > 0 and row[0] is not None else ""
-        history.append((date, direction, night, day))
-        if latest is None:
-            latest = (date, direction, night, day, night_has, day_has)
-    return history, latest
-
-
 def fetch_positions():
     """读取 Google「最近10日持仓」子表，返回当前持仓汇总 dict；失败抛异常。
     该表为纵向逐日表（日期｜买卖｜夜盘持仓｜日盘持仓），保留最近10个交易日；
@@ -905,18 +889,7 @@ def fetch_commission_per_side():
             continue
         rows.append((date, t, direction, fee))
 
-    def _latest(direction):
-        best_key = ""
-        best_fee = None
-        for date, t, d, fee in rows:
-            if d != direction:
-                continue
-            key = date + " " + t
-            if best_fee is None or key >= best_key:
-                best_key = key
-                best_fee = fee
-        return best_fee
-    result = {"buy_one": _latest("买"), "sell_one": _latest("卖")}
+    result = _commission_per_side(rows)
     with _gcp_cache_lock:
         _commission_cache["ts"] = time.time()
         _commission_cache["data"] = result
@@ -972,65 +945,6 @@ def fetch_daily_pnl():
     return m
 
 
-def _next_workday(dt):
-    """日期顺延到下一工作日：周六 +2 天到周一，周日 +1 天到周一，其余不动。"""
-    w = dt.weekday()  # 周一=0 … 周日=6
-    if w == 5:
-        dt += datetime.timedelta(days=2)
-    elif w == 6:
-        dt += datetime.timedelta(days=1)
-    return dt
-
-
-def _trade_date(date, session):
-    """期货交易日还原：夜盘（前一晚 21:00 起）归次一交易日，跳过周末；日盘归当日。
-    date 为台账留存的 YYYYMMDD 自然日。"""
-    try:
-        dt = datetime.datetime.strptime(date, "%Y%m%d")
-        if session == "夜盘":
-            dt = _next_workday(dt + datetime.timedelta(days=1))
-        return dt.strftime("%Y%m%d")
-    except Exception:
-        return date
-
-
-def _session_lots(deals):
-    """按 (期货交易日, 时段) 聚合卖开/买平手数，供持仓表并列展示成交腿数。
-    返回 {(trade_date, session): (sell_lots, buy_lots)}；卖腿=卖开，买腿=平今/平昨。"""
-    agg = {}
-    for d in deals:
-        try:
-            date = str(d[1]).strip()
-            session = str(d[2]).strip() or "未知"
-            trade = _trade_date(date, session)
-            direction = str(d[4]).strip()
-            oc = str(d[5]).strip()
-            lots = safe_float(d[7])
-        except Exception:
-            continue
-        if direction not in ("买", "卖"):
-            continue
-        cell = agg.setdefault((trade, session), [0.0, 0.0])
-        if direction == "卖" and oc == "开":
-            cell[0] += lots
-        elif direction == "买" and oc in ("平今", "平昨"):
-            cell[1] += lots
-    return {k: (int(v[0]), int(v[1])) for k, v in agg.items()}
-
-
-def _deal_time_key(d):
-    """成交排序键：夜盘跨午夜，凌晨 00:00–02:30 归一到当晚 21:00 之后（小时 +24），
-    避免凌晨单被晚间 23 点压过后排不上最近列表。"""
-    try:
-        date = str(d[1]).strip()
-        session = str(d[2]).strip() if len(d) > 2 else ""
-        hh, mm, ss = str(d[3]).strip().split(":")
-        hh, mm, ss = int(hh), int(mm), int(ss)
-        if session == "夜盘" and hh < 3:
-            hh += 24
-        return (date, hh, mm, ss)
-    except Exception:
-        return ("", -1, -1, -1)
 
 
 # ================= 新浪行情合并请求 =================
@@ -1245,26 +1159,6 @@ HOLIDAY_SCHEDULE = {
         }
     }
 }
-
-def _is_us_dst(dt):
-    year = dt.year
-    march_1 = datetime.datetime(year, 3, 1)
-    march_second_sunday = 1 + (6 - march_1.weekday()) % 7 + 7
-    dst_start = datetime.datetime(year, 3, march_second_sunday, 14, 0)
-    nov_1 = datetime.datetime(year, 11, 1)
-    nov_first_sunday = 1 + (6 - nov_1.weekday()) % 7
-    dst_end = datetime.datetime(year, 11, nov_first_sunday, 14, 0)
-    return dst_start <= dt < dst_end
-
-def _is_eu_dst(dt):
-    year = dt.year
-    march_31 = datetime.datetime(year, 3, 31)
-    march_last_sunday = 31 - (march_31.weekday() + 1) % 7
-    dst_start = datetime.datetime(year, 3, march_last_sunday, 9, 0)
-    oct_31 = datetime.datetime(year, 10, 31)
-    oct_last_sunday = 31 - (oct_31.weekday() + 1) % 7
-    dst_end = datetime.datetime(year, 10, oct_last_sunday, 10, 0)
-    return dst_start <= dt < dst_end
 
 def get_dynamic_macro_events():
     global _macro_events_cache
@@ -2331,10 +2225,12 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
         contract = DEFAULT_AU_CONTRACT if is_gold else _normalize_ag_contract(contract, DEFAULT_AG_CONTRACT)
         latest, change, chg_pct_val, volume, open_interest, contract_name = 0.0, 0.0, 0.0, '467827', '254876', contract
         high_val, low_val = 0.0, 0.0
+        src_label = ""
 
         # 沪金、沪银都先走新浪（同一轮多个线程会合并成一次 HTTP），取不到再退回东财
         q = self._parse_sina_nf(contract)
         if q:
+            src_label = "新浪"
             latest, high_val, low_val = q['latest'], q['high'], q['low']
             change, chg_pct_val, contract_name = q['change'], q['chg_pct'], q['contract']
             # 非主力合约新浪昨结字段可能回填最新价，涨跌≈0 时用东财 f60 昨结算校正
@@ -2376,6 +2272,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                                 volume = str(edata.get('f47', '467827'))
                                 open_interest = str(edata.get('f48', '254876'))
                                 contract_name = secid.split('.')[1].upper()
+                                src_label = "东财"
                                 if latest > 0:
                                     break
             except Exception as e:
@@ -2385,6 +2282,7 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
             # 东财仍失败时，新浪再兜底一次
             q2 = self._parse_sina_nf(contract)
             if q2:
+                src_label = "新浪"
                 latest, high_val, low_val = q2['latest'], q2['high'], q2['low']
                 change, chg_pct_val, contract_name = q2['change'], q2['chg_pct'], q2['contract']
 
@@ -2402,7 +2300,8 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 'change': ('%+.2f' % change) if is_gold else ('%+.1f' % change),
                 'change_pct': '%+.2f%%' % chg_pct_val,
                 'volume': volume,
-                'open_interest': open_interest
+                'open_interest': open_interest,
+                'source': src_label or "多源聚合"
             }
         return {}
 
@@ -2441,7 +2340,8 @@ class USStockQuoteSource(BaseQuoteSource):
                             "change": "%+.3f" % change,
                             "change_pct": "%+.2f%%" % change_pct_val,
                             "volume": str(vals[10]) if len(vals) > 10 else "25000",
-                            "open_interest": "80000"
+                            "open_interest": "80000",
+                            "source": "新浪"
                         }
         except Exception as e:
             log_error(e, "get_quote")
@@ -2485,7 +2385,8 @@ class InternationalQuoteSource(BaseQuoteSource):
                                 "change": ("%+.2f" % change) if is_gold else ("%+.3f" % change),
                                 "change_pct": "%+.2f%%" % chg_pct,
                                 "volume": "50000",
-                                "open_interest": "100000"
+                                "open_interest": "100000",
+                                "source": "新浪"
                             }
             except Exception:
                 continue
@@ -2521,7 +2422,8 @@ class InternationalQuoteSource(BaseQuoteSource):
                                 "change": ("%+.2f" % change) if is_gold else ("%+.3f" % change),
                                 "change_pct": "%+.2f%%" % chg_pct,
                                 "volume": str(edata.get('f47', '25000')),
-                                "open_interest": str(edata.get('f48', '80000'))
+                                "open_interest": str(edata.get('f48', '80000')),
+                                "source": "东财"
                             }
         except Exception as e:
             log_error(e, "get_quote")
@@ -2551,7 +2453,8 @@ class InternationalQuoteSource(BaseQuoteSource):
                 "change": ("%+.2f" % change_val) if is_gold else ("%+.3f" % change_val),
                 "change_pct": "%+.2f%%" % chg_pct,
                 "volume": us_data.get("volume", "25000"),
-                "open_interest": us_data.get("open_interest", "80000")
+                "open_interest": us_data.get("open_interest", "80000"),
+                "source": "ETF折算"
             }
         return {}
 
@@ -2563,6 +2466,7 @@ class CryptoQuoteSource(BaseQuoteSource):
         _proxy_dict = {"http": _proxy_url, "https": _proxy_url} if _proxy_url else None
         proxies_list = (None, _proxy_dict) if _proxy_dict else (None,)
         p_now = p_pre = high_val = low_val = 0.0
+        src_label = ""
 
         # 主源 Coinbase 美元现货（只返回现价）
         for p_cfg in proxies_list:
@@ -2573,6 +2477,7 @@ class CryptoQuoteSource(BaseQuoteSource):
                     v = safe_float(resp.json().get("data", {}).get("amount", 0), 0.0)
                     if v > 0:
                         p_now = v
+                        src_label = "Coinbase"
                         break
             except Exception:
                 continue
@@ -2593,6 +2498,7 @@ class CryptoQuoteSource(BaseQuoteSource):
                         k_low = safe_float((t.get("l") or [0])[0], 0.0)
                         if not (p_now > 0) and k_now > 0:
                             p_now = k_now
+                            src_label = "Kraken"
                         if k_open > 0:
                             p_pre = k_open
                         if k_high > 0:
@@ -2621,7 +2527,8 @@ class CryptoQuoteSource(BaseQuoteSource):
             "change": "%+.2f" % chg,
             "change_pct": "%+.2f%%" % pct,
             "volume": "24H",
-            "open_interest": "0"
+            "open_interest": "0",
+            "source": src_label or "Coinbase/Kraken"
         }
 
 
@@ -2690,15 +2597,24 @@ class CommodityQuoteWorker(QThread):
                         continue
                 info = source.get_quote(self.target_type, live_contract)
                 if info and safe_float(info.get("price", "0")) > 0:
+                    # 真成功才打新鲜度戳；失败重发旧价时保留原戳，界面据此变黄/变灰
+                    info = dict(info)
+                    info["_fetched_at"] = time.time()
+                    info["_fresh"] = True
+                    info.setdefault("source", self.data_source)
                     last_valid_info = info
                     self.data_fetched.emit(info)
                     retry_count = 0
                 elif last_valid_info is not None:
-                    self.data_fetched.emit(last_valid_info)
+                    stale = dict(last_valid_info)
+                    stale["_fresh"] = False
+                    self.data_fetched.emit(stale)
             except Exception:
                 retry_count += 1
                 if last_valid_info is not None:
-                    self.data_fetched.emit(last_valid_info)
+                    stale = dict(last_valid_info)
+                    stale["_fresh"] = False
+                    self.data_fetched.emit(stale)
 
             sleep_sec = 3.0
             if retry_count > 3:
@@ -3808,7 +3724,7 @@ class IntradayChartDialog(QDialog):
         pct_txt = str(self.initial_quote.get("change_pct", "")).strip()
         chg_v = safe_float(self.initial_quote.get("change", 0.0), 0.0)
         if p_txt and p_txt != "--":
-            c_hex = AR_UP if chg_v >= 0 else AR_DOWN
+            c_hex = AR_UP if chg_v > 0 else (AR_DOWN if chg_v < 0 else AR_MUTED)
             self.quote_lbl.setStyleSheet(f"color: {c_hex}; font-family: Consolas, monospace; font-size: 14px; font-weight: bold; border: none; background: transparent;")
             self.quote_lbl.setText(f"{p_txt}  {pct_txt}")
 
@@ -3843,6 +3759,41 @@ class IntradayChartDialog(QDialog):
         if event.buttons() == Qt.LeftButton:
             self.move(event.globalPos() - self.drag_pos)
             event.accept()
+
+    def _sync_btc_ui_timer(self):
+        try:
+            t = getattr(self, "_btc_ui_timer", None)
+            if not t:
+                return
+            if self.isVisible() and not self.isMinimized():
+                if not t.isActive():
+                    t.start()
+            elif t.isActive():
+                t.stop()
+        except Exception:
+            pass
+
+    def hideEvent(self, event):
+        try:
+            t = getattr(self, "_btc_ui_timer", None)
+            if t and t.isActive():
+                t.stop()
+        except Exception:
+            pass
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_btc_ui_timer()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        try:
+            from PyQt5.QtCore import QEvent
+            if event.type() == QEvent.WindowStateChange:
+                self._sync_btc_ui_timer()
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         # BTC 分支：先停定时器、置停止事件、停 helper，再 join 轮询线程，避免回调打到已销毁控件
@@ -4569,7 +4520,7 @@ class ClockWindow(QWidget):
     SLOT_START_MIN = {"02:30": 150, "10:15": 615, "11:30": 690, "15:00": 900}
     REF_SAVE_WINDOW_MIN = 3
     # 面板五时点价格快照（沪银/伦敦银）
-    SNAP_SLOTS = ["02:30", "09:00", "11:30", "15:00", "21:00"]
+    SNAP_SLOTS = list(_LOGIC_SNAP_SLOTS)
 
     def _save_refs(self, cfg_key, refs):
         """把分段基准合并写入 config.json，其余键保留。"""
@@ -4919,25 +4870,11 @@ class ClockWindow(QWidget):
             return 0.0
 
     def _ref_slot_now(self, hhmm):
-        """按当前时间返回应对比的上一收盘时点 slot（收盘→下一收盘，全程覆盖；15:00段跨午夜）。"""
         try:
             _wd = now_cn().weekday()
         except Exception:
             _wd = -1
-        # 周末休市按沪银时间表锚定最近收盘：周六 02:30 前仍属周五夜盘延续（比15:00），02:30 后及周日全天比02:30。
-        if _wd == 5:
-            return "15:00" if hhmm < "02:30" else "02:30"
-        if _wd == 6:
-            return "02:30"
-        if hhmm >= "15:00" or hhmm < "02:30":
-            return "15:00"
-        if "02:30" <= hhmm < "10:15":
-            return "02:30"
-        if "10:15" <= hhmm < "11:30":
-            return "10:15"
-        if "11:30" <= hhmm < "15:00":
-            return "11:30"
-        return None
+        return _logic_ref_slot_now(hhmm, _wd)
 
     def _ref_date_fresh(self, slot, cur, day, prev_day, hhmm=None):
         """基准日期是否仍有效：15:00 段跨午夜凌晨可沿用昨日；02:30 段跨到周日/次日凌晨可沿用前一交易日。"""
@@ -5093,28 +5030,9 @@ class ClockWindow(QWidget):
             dlg.exec_()
 
     def _session_pnl(self):
-        """按交易日归一化后的夜盘/日盘平仓盈亏分组。
-        夜盘=前一晚21:00至当日02:30（归一到次一交易日），日盘=当日09:00-15:00。
-        返回 {交易日YYYYMMDD: {"夜盘":盈亏, "日盘":盈亏, "nn":夜盘腿数, "dn":日盘腿数}}。"""
-        groups = {}
         with self._pos_lock:
             deals = list(getattr(self, "remote_deals", []) or [])
-        for d in deals:
-            try:
-                date = str(d[1]).strip()
-                s = str(d[2]).strip()
-                pnl = float(str(d[9]).replace(",", ""))
-            except Exception:
-                continue
-            td = _trade_date(date, s)
-            key = "夜盘" if s == "夜盘" else "日盘"
-            g = groups.setdefault(td, {"夜盘": 0.0, "日盘": 0.0, "nn": 0, "dn": 0})
-            g[key] += pnl
-            if key == "夜盘":
-                g["nn"] += 1
-            else:
-                g["dn"] += 1
-        return groups
+        return _session_pnl_groups(deals)
 
     def _render_sess_board(self):
         groups = self._session_pnl()
@@ -5124,7 +5042,7 @@ class ClockWindow(QWidget):
             return
         days = sorted(groups, reverse=True)[:5]
         head = ('<tr>'
-                '<td align="left" style="font-size:11px;color:%s;padding:2px 4px;">日期</td>'
+                '<td align="left" style="font-size:11px;color:%s;padding:2px 4px;">交易日</td>'
                 '<td align="center" style="font-size:11px;color:%s;">夜盘</td>'
                 '<td align="center" style="font-size:11px;color:%s;">日盘</td>'
                 '</tr>') % (_m, _m, _m)
@@ -5133,9 +5051,13 @@ class ClockWindow(QWidget):
             g = groups[td]
             nt = "%.0f" % g["夜盘"] if g["nn"] > 0 else "--"
             dt = "%.0f" % g["日盘"] if g["dn"] > 0 else "--"
-            nc = AR_UP if g["夜盘"] >= 0 else AR_DOWN
-            dc = AR_UP if g["日盘"] >= 0 else AR_DOWN
-            tag = "%s/%s" % (td[4:6], td[6:8])
+            nc = self._pct_color(g["夜盘"], _m)
+            dc = self._pct_color(g["日盘"], _m)
+            # 只有夜盘腿时标注实际开盘自然日晚，如 12/21 夜盘(12/18晚)；双时段行保持交易日
+            if g["nn"] > 0 and g["dn"] == 0:
+                tag = _night_session_label(td)
+            else:
+                tag = "%s/%s" % (td[4:6], td[6:8])
             rows.append('<tr>'
                         '<td align="left" style="font-size:11px;color:%s;padding:2px 4px;">%s</td>'
                         '<td align="center" style="font-size:12px;color:%s;font-weight:bold;">%s</td>'
@@ -5161,6 +5083,13 @@ class ClockWindow(QWidget):
                     return "--"
             equity = _wan(fund.get("equity"))
             avail = _wan(fund.get("available"))
+            # 空仓时权益与可用相等，不重复显示同一数字
+            try:
+                if fund.get("equity") is not None and fund.get("available") is not None \
+                        and abs(float(fund["equity"]) - float(fund["available"])) < 0.01:
+                    avail = "同权益"
+            except Exception:
+                pass
             risk = str(fund.get("risk") or "--")
             if pos and int(pos.get("lots", 0) or 0) > 0:
                 if pos.get("is_long"):
@@ -5175,8 +5104,10 @@ class ClockWindow(QWidget):
             # 佣金 = 台账最新一笔买手续费 + 最新一笔卖手续费（各一手相加）
             buy_one = pos.get("buy_one") if pos else None
             sell_one = pos.get("sell_one") if pos else None
-            if buy_one is not None and sell_one is not None:
-                comm_txt = "-%.1f 元" % (buy_one + sell_one)
+            _lots = int(pos.get("lots", 0) or 0) if pos else 0
+            _rt = _roundtrip_commission(buy_one, sell_one)
+            if _lots > 0 and _rt is not None:
+                comm_txt = "-%.1f 元" % _rt
             else:
                 comm_txt = "--"
             _bg = (self.current_bg_color or "").lower()
@@ -5564,6 +5495,50 @@ class ClockWindow(QWidget):
             self.au_contract = contract
         self.update_silver_board_ui()
 
+    # ---- 行情新鲜度：真成功打戳(_fetched_at)，失败重发旧价不刷新 ----
+    _QUOTE_ATTRS = (("沪银", "silver_data"), ("沪金", "gold_data"),
+                    ("伦敦金", "xau_data"), ("伦敦银", "xag_data"),
+                    ("IAU", "iau_data"), ("SLV", "slv_data"), ("BTC", "btc_data"))
+
+    def _quote_market_open(self, label):
+        try:
+            if label in ("沪银", "沪金"):
+                return bool(self.get_market_countdown(now_cn(), "AG")[0])
+            if label == "BTC":
+                return True
+            return now_cn().weekday() < 5
+        except Exception:
+            return True
+
+    def _quote_freshness(self, label, data):
+        """返回 (status, dot_color, label_cn, age_sec|None, source, hh:mm:ss)。"""
+        data = data or {}
+        ts = data.get("_fetched_at")
+        age = (time.time() - float(ts)) if ts else None
+        status = _freshness_status(age, market_open=self._quote_market_open(label))
+        when = ""
+        if ts:
+            try:
+                when = datetime.datetime.fromtimestamp(float(ts)).strftime("%H:%M:%S")
+            except Exception:
+                when = ""
+        return (status, _FRESHNESS_DOT.get(status, "#6b7280"),
+                _FRESHNESS_LABEL.get(status, ""), age,
+                str(data.get("source") or "未知源"), when)
+
+    def _freshness_tooltip(self):
+        lines = ["点击任意品种查看真实分时走势图", "行情新鲜度（绿=实时 黄=延迟 灰=过期/休市定格）："]
+        for label, attr in self._QUOTE_ATTRS:
+            st, _dot, lab, age, src, when = self._quote_freshness(label, getattr(self, attr, {}))
+            age_txt = ("%.0f秒前" % age) if age is not None else "从未成功"
+            lines.append("%s：%s｜%s｜%s %s" % (label, lab, src, when or "--:--:--", age_txt))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _pct_color(v, flat_color):
+        d = _pct_direction(v)
+        return AR_UP if d == "up" else (AR_DOWN if d == "down" else flat_color)
+
     def update_silver_board_ui(self):
         d_ag = self.silver_data
         d_xag = getattr(self, 'xag_data', {"price": "51.460", "high": "51.850", "low": "51.120", "change": "-0.190", "change_pct": "-0.37%"})
@@ -5592,7 +5567,7 @@ class ClockWindow(QWidget):
                         _pstr = str(d_obj.get("price", "") or "")
                         _dec = len(_pstr.split(".")[1]) if "." in _pstr else 2
                         _base_s = f"{_base:.{_dec}f}"
-                        _color = AR_UP if _rpct >= 0 else AR_DOWN
+                        _color = self._pct_color(_rpct, AR_MUTED)
                         _rsign = "+" if _rpct >= 0 else ""
                         res.update(valid=True, base=_base, cur=_cur, diff=_cur - _base, rpct=_rpct,
                                    slot=_slot, base_s=_base_s, dec=_dec, color=_color,
@@ -5616,6 +5591,11 @@ class ClockWindow(QWidget):
         def _main_row(sym_key, label_txt, d_obj, ref, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             price_txt = str(d_obj.get("price", "--"))
+            _fresh_label = "沪银" if sym_key == "AG" else "伦敦银"
+            _fst, _fdot, _flab, _fage, _fsrc, _fwhen = self._quote_freshness(_fresh_label, d_obj)
+            _stale = _fst in ("stale", "unknown")
+            _price_c = _m if (_stale or _fst == "closed") else _t
+            _dot_html = '<span style="color:%s;">●</span> ' % _fdot
             pct_txt, pct_color, slot_txt = "--", _m, ""
             if ref and ref.get("valid"):
                 _p = ref["rpct"]
@@ -5628,16 +5608,18 @@ class ClockWindow(QWidget):
                     pct_txt = cp
                     # 颜色与显示的百分比同口径，避免涨跌额与百分比符号错位
                     _cpv = safe_float(cp.replace("%", ""), 0.0)
-                    pct_color = AR_UP if _cpv >= 0 else AR_DOWN
+                    pct_color = self._pct_color(_cpv, _m)
                     slot_txt = "较昨收"
+            if _stale:
+                pct_color = _m
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
-            a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
+            a_p = f'style="color: {_price_c}; text-decoration: none;" href="quote:{sym_key}"'
             a_c = f'style="color: {pct_color}; text-decoration: none;" href="quote:{sym_key}"'
             slot_html = (f'<br><span style="font-size:9px; font-weight: normal; color: {_m};">{slot_txt}</span>' if slot_txt else "")
             return (
                 '<tr>'
-                f'<td width="30%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 6px 4px 6px 6px; white-space: nowrap; {b_style}"><a {a_w}>{label_txt}</a></td>'
-                f'<td width="30%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_t}; padding: 6px 6px 6px 4px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
+                f'<td width="30%" valign="middle" style="font-size: 12px; font-weight: bold; color: {_t}; padding: 6px 4px 6px 6px; white-space: nowrap; {b_style}">{_dot_html}<a {a_w}>{label_txt}</a></td>'
+                f'<td width="30%" align="right" valign="middle" style="font-size: 13px; font-weight: bold; color: {_price_c}; padding: 6px 6px 6px 4px; white-space: nowrap; {b_style}"><a {a_p}>{price_txt}</a></td>'
                 f'<td width="40%" align="right" valign="middle" style="font-size: 12px; font-weight: bold; color: {pct_color}; padding: 6px 6px 6px 4px; white-space: nowrap; {b_style}"><a {a_c}>{pct_txt}</a>{slot_html}</td>'
                 '</tr>'
             )
@@ -5719,11 +5701,28 @@ class ClockWindow(QWidget):
         )
 
         _tbl = ('width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.25;"')
-        html_text = (
-            f'<table {_tbl}>{main_rows}</table>'
-            f'<table {_tbl}>{snap_rows}</table>'
-        )
+        # 周末/节假日休市：五时点快照多为 --/定格价，整表折叠，窗口随之收紧
+        try:
+            _now_dt = now_cn()
+            _snap_visible = _snapshot_grid_visible(
+                _now_dt.weekday(), self._is_market_holiday(_now_dt.date(), "AG"))
+        except Exception:
+            _snap_visible = True
+        if _snap_visible:
+            html_text = (
+                f'<table {_tbl}>{main_rows}</table>'
+                f'<table {_tbl}>{snap_rows}</table>'
+            )
+        else:
+            html_text = f'<table {_tbl}>{main_rows}</table>'
         self.silver_board.setText(html_text)
+        try:
+            self.silver_board.setToolTip(self._freshness_tooltip())
+        except Exception:
+            pass
+        if getattr(self, "_snap_visible_prev", None) != _snap_visible:
+            self._snap_visible_prev = _snap_visible
+            QTimer.singleShot(0, self._macro_relayout)
 
     def on_symbol_clicked(self, link):
         if not link.startswith("quote:"):
@@ -5794,19 +5793,59 @@ class ClockWindow(QWidget):
         self.tray_icon.activated.connect(self.on_tray_icon_activated)
         self.tray_icon.show()
 
+    def _marquee_should_run(self):
+        # 可见、未最小化、且非周末/节假日休市时才跑跑马灯动画
+        try:
+            if not self.isVisible() or self.isMinimized():
+                return False
+            _now = now_cn()
+            if _now.weekday() >= 5 or self._is_market_holiday(_now.date(), "AG"):
+                return False
+            return True
+        except Exception:
+            return True
+
+    def _sync_marquee_timer(self):
+        try:
+            if self._marquee_should_run():
+                if not self.marquee_timer.isActive():
+                    self.marquee_timer.start(180)
+            elif self.marquee_timer.isActive():
+                self.marquee_timer.stop()
+        except Exception:
+            pass
+
     def hideEvent(self, event):
-        # 隐藏到托盘后暂停跑马灯动画定时器，避免不可见时空转
+        # 隐藏到托盘后暂停跑马灯动画与置顶检测定时器，避免不可见时空转
         try:
             self.marquee_timer.stop()
+        except Exception:
+            pass
+        try:
+            t = getattr(self, "_ontop_policy_timer", None)
+            if t is not None and t.isActive():
+                t.stop()
         except Exception:
             pass
         super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._sync_marquee_timer()
         try:
-            if not self.marquee_timer.isActive():
-                self.marquee_timer.start(180)
+            t = getattr(self, "_ontop_policy_timer", None)
+            if t is not None and not t.isActive():
+                t.start(1000)
+            self._refresh_ontop_policy()
+        except Exception:
+            pass
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        try:
+            from PyQt5.QtCore import QEvent
+            if event.type() == QEvent.WindowStateChange:
+                self._sync_marquee_timer()
         except Exception:
             pass
 
@@ -6382,8 +6421,7 @@ class ClockWindow(QWidget):
             self.ledger_dlg = None
 
     def _is_market_holiday(self, date, mtype):
-        info = HOLIDAY_SCHEDULE.get(date.strftime("%Y-%m-%d"))
-        return bool(info and mtype in info.get("types", []))
+        return _logic_is_market_holiday(HOLIDAY_SCHEDULE, date, mtype)
 
     def _next_open_after_holiday(self, now, mtype):
         """向后找下一非周末、非节假日交易日，返回 (is_open, label, countdown)。"""
@@ -6600,7 +6638,7 @@ class ClockWindow(QWidget):
                     if _base > 0:
                         _rpct = (_cur - _base) / _base * 100.0
                         _rsign = "+" if _rpct >= 0 else ""
-                        _rcolor = AR_UP if _rpct >= 0 else AR_DOWN
+                        _rcolor = self._pct_color(_rpct, AR_MUTED)
                         _pstr = str(self.xag_data.get("price", "") or "")
                         _dec = len(_pstr.split(".")[1]) if "." in _pstr else 2
                         _base_s = f"{_base:.{_dec}f}"
@@ -6648,6 +6686,10 @@ class ClockWindow(QWidget):
         ag_led = pulse_dot if is_ag_open else '<span style="color: #3f4753;">●</span>'
         ag_cd_str = f" ({ag_countdown})" if ag_countdown else ""
         a_cd_str = f" ({a_countdown})" if a_countdown else ""
+        self._sync_marquee_timer()
+        # 新鲜度状态点随时间变黄/变灰：每 5 秒重渲染行情板（行情回调之外的时间驱动刷新）
+        if now.second % 5 == 0 and self.isVisible():
+            self.update_silver_board_ui()
         self.stock_status_label.setText(f"{a_led} <span style='color: {_t};'>{a_status}</span> <span style='color: {_m}; font-size: 11px;'>{a_cd_str}</span>")
         _ag_st_c = _t if _mono else "#38bdf8"
         self.silver_status_label.setText(f"{ag_led} <span style='color: {_ag_st_c};'>{ag_status}</span> <span style='color: {_m}; font-size: 11px;'>{ag_cd_str}</span>")
@@ -6795,41 +6837,22 @@ class ClockWindow(QWidget):
         if self._holiday_cached_date == today and self.cached_holiday_text:
             return
         self._holiday_cached_date = today
-        holidays = [
-            (datetime.date(2026, 1, 1), "元旦"),
-            (datetime.date(2026, 2, 17), "春节"),
-            (datetime.date(2026, 4, 5), "清明节"),
-            (datetime.date(2026, 5, 1), "劳动节"),
-            (datetime.date(2026, 6, 19), "端午节"),
-            (datetime.date(2026, 9, 25), "中秋节"),
-            (datetime.date(2026, 10, 1), "国庆节"),
-            (datetime.date(2027, 1, 1), "元旦"),
-            (datetime.date(2027, 2, 6), "春节"),
-            (datetime.date(2027, 4, 5), "清明节"),
-            (datetime.date(2027, 5, 1), "劳动节"),
-            (datetime.date(2027, 6, 9), "端午节"),
-            (datetime.date(2027, 9, 15), "中秋节"),
-            (datetime.date(2027, 10, 1), "国庆节")
-        ]
-        
-        for h_date, h_name in holidays:
-            if h_date >= today:
-                days_left = (h_date - today).days
-                if days_left == 0:
-                    self.cached_holiday_text = f"🎉 今天是 {h_name}！"
-                else:
-                    self.cached_holiday_text = f"距离下一节假日「{h_name}」还有 {days_left} 天"
-                break
-
+        # 统一数据源：下一节假日与休市判断同走 HOLIDAY_SCHEDULE，不再维护第二份列表
+        nxt = _logic_next_holiday(HOLIDAY_SCHEDULE, today)
+        if nxt is None:
+            self.cached_holiday_text = "节假日表已过期，请更新"
+        else:
+            h_date, h_name = nxt
+            days_left = (h_date - today).days
+            if days_left == 0:
+                self.cached_holiday_text = f"🎉 今天是 {h_name}！"
+            else:
+                self.cached_holiday_text = f"距离下一节假日「{h_name}」还有 {days_left} 天"
         # 节假日表临近过期提醒：表内最晚日期距今天不足 90 天时提示更新
         try:
-            _max_h = max(datetime.date.fromisoformat(d) for d in HOLIDAY_SCHEDULE.keys())
-            if (_max_h - today).days < 90:
-                suffix = "｜节假日表将到期，请更新"
-                if not self.cached_holiday_text:
-                    self.cached_holiday_text = "节假日表将到期，请更新"
-                elif suffix not in self.cached_holiday_text:
-                    self.cached_holiday_text += suffix
+            _warn = _holiday_expiry_warning(HOLIDAY_SCHEDULE, today)
+            if _warn and _warn not in self.cached_holiday_text:
+                self.cached_holiday_text += "｜" + _warn
         except Exception:
             pass
 

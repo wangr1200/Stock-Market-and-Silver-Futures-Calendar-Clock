@@ -28,3 +28,19 @@ backup_prebuild/
 close-price/
 diag/
 dist_backup/
+
+# 密钥与备份变体（防改名漏挡）
+*.bak_*
+ledger_bak*.json
+config*.bak*
+*secret*.json
+gcp-key*.json
+*.key
+.env
+.env.*
+!.env.example
+
+# 运行日志与临时产物
+*.log
+today_report.txt
+*_report.txt
