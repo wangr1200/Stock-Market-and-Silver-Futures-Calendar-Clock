@@ -429,16 +429,20 @@ STALL_GRADE_RANGE_WIDE_PCT = 0.35   # 区间宽度够
 STALL_GRADE_RANGE_NARROW_PCT = 0.2  # 区间过窄，噪音
 STALL_GRADE_VOL_CONTRACT = 0.7      # 近30分钟量/分钟 < 前90分钟的0.7倍 = 萎缩
 STALL_GRADE_VOL_EXPAND = 1.3        # >1.3倍 = 放大
+# 评分权重：结构、重心各 2 分，其余（回撤幅度/区间宽度/量能/关键位/外盘）各 1 分
+STALL_WEIGHT_STRUCTURE = 2
+STALL_WEIGHT_GRAVITY = 2
 # 方向不对称：白银下跌衰竭快、上涨常阴涨蓄势且有逼空风险，
 # 做多信号含金量高于做空；做空 A 级门槛更高且必须结构+重心同时配合
-STALL_GRADE_LONG_A_SCORE = 3
-STALL_GRADE_LONG_B_SCORE = 1
-STALL_GRADE_SHORT_A_SCORE = 4
-STALL_GRADE_SHORT_B_SCORE = 2
+STALL_GRADE_LONG_A_SCORE = 4
+STALL_GRADE_LONG_B_SCORE = 2
+STALL_GRADE_SHORT_A_SCORE = 5
+STALL_GRADE_SHORT_B_SCORE = 3
 STALL_GRADE_KEY_LEVEL_NEAR_PCT = 0.15  # 极值距关键位(昨结等)在此内加分
 STALL_GRADE_EXT_DEADBAND_PCT = 0.05    # 外盘涨跌幅死区，小于此视为平
 STALL_BREAKOUT_BUFFER_PCT = 0.05       # 箱体突破缓冲，破沿超过此才算突破
 STALL_LOG_CAP = 500                    # 触发记录最多保留条数
+STALL_VOL_HOLD_SEC = 600               # 累计量连续不变满 10 分钟交易秒视为占位/无数据
 
 
 def ag_trade_key(now_dt):
@@ -492,11 +496,12 @@ def stall_box_position(cur, low, high):
 
 
 def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
-                 tolerance=STALL_TOLERANCE_SEC):
+                 tolerance=STALL_TOLERANCE_SEC, current_price=None):
     """判定按累计交易秒（非墙钟）是否已满 window 未创新高 / 未创新低。
 
     series 每项 (trade_sec, price)，trade_sec 为当前交易日累计开市秒数；
-    now_acc 为当前累计交易秒。返回 dict：
+    now_acc 为当前累计交易秒；current_price 为实时现价（可选，缺省回退序列末点）。
+    返回 dict：
       enough      序列覆盖交易时长是否已满 window（不足不判，避免开机采样不足误报）
       high_price/high_ts, low_price/low_ts  窗口内最高/最低点及其交易秒
       high_stale  高点出现满 window 未被突破，且现价未再破高
@@ -520,7 +525,8 @@ def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
     low = min(pts, key=lambda x: x[1])
     res["high_price"], res["high_ts"] = high[1], high[0]
     res["low_price"], res["low_ts"] = low[1], low[0]
-    cur = pts[-1][1]
+    rt = safe_float(current_price, 0.0)
+    cur = rt if rt > 0 else pts[-1][1]
     res["high_stale"] = (now_acc - high[0]) >= window - tolerance and cur <= high[1]
     res["low_stale"] = (now_acc - low[0]) >= window - tolerance and cur >= low[1]
     res["high_pct"] = stall_drawdown_pct(cur, high[1])
@@ -535,11 +541,39 @@ def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
     return res
 
 
+def stall_vol_placeholder(vol_series, hold_sec=STALL_VOL_HOLD_SEC):
+    """累计量连续不变满 hold_sec 交易秒（兜底常量/占位）判定为占位/无数据。
+
+    不再硬编码单个常量；最新累计量与 hold_sec 前持平即视为该段无真实增量。
+    """
+    pts = []
+    for row in vol_series or []:
+        try:
+            t, v = float(row[0]), float(row[1])
+        except Exception:
+            continue
+        if v > 0:
+            pts.append((t, v))
+    if len(pts) < 2:
+        return False
+    pts.sort(key=lambda x: x[0])
+    t_end, v_end = pts[-1]
+    ref = None
+    for ts, v in pts:
+        if ts <= t_end - hold_sec:
+            ref = v
+        else:
+            break
+    return ref is not None and v_end == ref
+
+
 def _stall_vol_ratio(vol_series):
     """累计成交量序列 [(trade_sec, cumvol)] -> 近30分钟 vs 前90分钟每分钟量比。
 
-    覆盖不足、增量为零（占位常量）或倒退均返回 None（无数据）。
+    占位/连续不变、覆盖不足、增量为零或倒退均返回 None（无数据）。
     """
+    if stall_vol_placeholder(vol_series):
+        return None
     pts = []
     for row in vol_series or []:
         try:
@@ -590,36 +624,46 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
         if price > 0:
             pts.append((t, price))
     pts.sort(key=lambda x: x[0])
-    reasons, score = [], 0
+    reasons, score, missing = [], 0, []
     structure_ok = gravity_ok = False
     high = safe_float((st or {}).get("high_price"), 0.0)
     low = safe_float((st or {}).get("low_price"), 0.0)
     range_pct = ((high - low) / low * 100.0) if high > low > 0 else None
     if len(pts) < 2 or direction not in ("long", "short"):
         return {"grade": "C", "score": 0, "reasons": ["数据不足"],
-                "range_pct": range_pct, "vol_ratio": None}
+                "range_pct": range_pct, "vol_ratio": None, "missing": []}
     t0, t1 = pts[0][0], pts[-1][0]
     span = max(t1 - t0, 1.0)
-    # 结构：后半段极值是否收敛（LH/HL）
+
+    def _median(xs):
+        xs = sorted(xs)
+        n = len(xs)
+        if n == 0:
+            return None
+        return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
+    # 结构：前后半段中位数对比（中位数平滑，抗单根插针）；做空看价格整体下移，做多看上移
     mid = t0 + span / 2.0
     first = [pr for t, pr in pts if t <= mid]
     second = [pr for t, pr in pts if t > mid]
     if first and second:
-        if direction == "short" and max(second) < max(first):
-            score += 1; structure_ok = True; reasons.append("结构LH")
-        elif direction == "long" and min(second) > min(first):
-            score += 1; structure_ok = True; reasons.append("结构HL")
+        mf, ms = _median(first), _median(second)
+        if direction == "short" and ms < mf:
+            score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构LH")
+        elif direction == "long" and ms > mf:
+            score += STALL_WEIGHT_STRUCTURE; structure_ok = True; reasons.append("结构HL")
         else:
             reasons.append("结构未配合")
-    # 趋势重心：首尾三分之一均价
+    # 趋势重心：首尾三分之一中位数（抗极端价带偏）
     head = [pr for t, pr in pts if t <= t0 + span / 3.0]
     tail = [pr for t, pr in pts if t >= t0 + span * 2.0 / 3.0]
     if head and tail:
-        drift = sum(tail) / len(tail) - sum(head) / len(head)
+        mh, mt = _median(head), _median(tail)
+        drift = mt - mh
         if drift != 0:
             favorable = drift < 0 if direction == "short" else drift > 0
             if favorable:
-                score += 1; gravity_ok = True
+                score += STALL_WEIGHT_GRAVITY; gravity_ok = True
                 reasons.append("重心下移" if direction == "short" else "重心上移")
             else:
                 score -= 1
@@ -640,24 +684,28 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
             score += 1; reasons.append("区间宽度够")
         elif range_pct < STALL_GRADE_RANGE_NARROW_PCT:
             score -= 1; reasons.append("区间过窄,噪音")
-    # 量能：停滞期萎缩为佳
-    vol_ratio = _stall_vol_ratio(vol_series) if vol_series is not None else None
-    if vol_series is not None:
-        if vol_ratio is None:
-            reasons.append("量能无数据")
-        elif vol_ratio < STALL_GRADE_VOL_CONTRACT:
-            score += 1; reasons.append("量能萎缩")
-        elif vol_ratio > STALL_GRADE_VOL_EXPAND:
-            score -= 1; reasons.append("量能放大")
+    # 量能：停滞期萎缩为佳；缺数据项剔除出评分，不与中性项同分
+    vol_ratio = _stall_vol_ratio(vol_series) if vol_series else None
+    if not vol_series:
+        missing.append("量能")
+    elif vol_ratio is None:
+        missing.append("量能")
+        reasons.append("量能无数据")
+    elif vol_ratio < STALL_GRADE_VOL_CONTRACT:
+        score += 1; reasons.append("量能萎缩")
+    elif vol_ratio > STALL_GRADE_VOL_EXPAND:
+        score -= 1; reasons.append("量能放大")
     # 关键位：极值贴近昨结等关键价位，停滞含金量更高
     ext_price = low if direction == "long" else high
     levels = [safe_float(x, 0.0) for x in (key_levels or [])]
     levels = [x for x in levels if x > 0]
-    if ext_price > 0 and levels:
+    if not levels:
+        missing.append("关键位")
+    elif ext_price > 0:
         nearest = min(abs(ext_price - x) / x * 100.0 for x in levels)
         if nearest <= STALL_GRADE_KEY_LEVEL_NEAR_PCT:
             score += 1; reasons.append("关键位附近")
-    # 外盘共振：伦敦金同向加分、逆向扣分
+    # 外盘共振：伦敦金同向加分、逆向扣分；0 为持平/无数据，按中性不加减
     if ext_trend:
         aligned = (ext_trend > 0) == (direction == "long")
         if aligned:
@@ -673,12 +721,14 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
             grade = "A"
         elif score >= STALL_GRADE_SHORT_B_SCORE:
             grade = "B"
-            if score >= STALL_GRADE_LONG_A_SCORE and not (structure_ok and gravity_ok):
+            if score >= STALL_GRADE_SHORT_A_SCORE and not (structure_ok and gravity_ok):
                 reasons.append("做空A级需结构+重心配合")
         else:
             grade = "C"
+    if missing:
+        reasons.append("数据不全(%s),等级仅供参考" % "、".join(missing))
     return {"grade": grade, "score": score, "reasons": reasons,
-            "range_pct": range_pct, "vol_ratio": vol_ratio}
+            "range_pct": range_pct, "vol_ratio": vol_ratio, "missing": missing}
 
 
 def stall_serialize(series, alerted, acc, trade_key, vol=None, box=None):
@@ -789,3 +839,102 @@ def stall_outcome(rec, later_price):
         return None
     pct = (later - base) / base * 100.0
     return -pct if rec.get("direction") == "short" else pct
+
+
+def stall_review_summary(records):
+    """按信号等级 A/B/C 分组复盘：条数、1h/4h 已出结果数、胜率、平均收益。
+
+    records: [{grade, outcome_1h, outcome_4h}, ...]；坏条目、空结果跳过。
+    返回 {grade: {n, n1, win1, winrate1, avg1, n4, win4, winrate4, avg4}, "total": ...}，
+    样本不足时胜率/均值为 None。
+    """
+    def _bucket():
+        return {"n": 0, "n1": 0, "win1": 0, "sum1": 0.0,
+                "n4": 0, "win4": 0, "sum4": 0.0}
+
+    def _stats(b):
+        return {
+            "n": b["n"],
+            "n1": b["n1"], "win1": b["win1"],
+            "winrate1": (b["win1"] / b["n1"]) if b["n1"] else None,
+            "avg1": (b["sum1"] / b["n1"]) if b["n1"] else None,
+            "n4": b["n4"], "win4": b["win4"],
+            "winrate4": (b["win4"] / b["n4"]) if b["n4"] else None,
+            "avg4": (b["sum4"] / b["n4"]) if b["n4"] else None,
+        }
+
+    groups, tot = {}, _bucket()
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        grade = str(rec.get("grade") or "?").strip() or "?"
+        g = groups.setdefault(grade, _bucket())
+        g["n"] += 1
+        tot["n"] += 1
+        for key, nk, wk, sk in (("outcome_1h", "n1", "win1", "sum1"),
+                                ("outcome_4h", "n4", "win4", "sum4")):
+            v = rec.get(key)
+            v = safe_float(v, None) if v is not None else None
+            if v is None:
+                continue
+            g[nk] += 1
+            tot[nk] += 1
+            g[sk] += v
+            tot[sk] += v
+            if v > 0:
+                g[wk] += 1
+                tot[wk] += 1
+    out = {k: _stats(b) for k, b in groups.items()}
+    out["total"] = _stats(tot)
+    return out
+
+
+def stall_review_due(rec, now_acc, today_key):
+    """复盘回填到期判定（按交易秒，非墙钟）。
+
+    返回 {"state": ..., "diff": 交易秒差或 None}：
+      cross_day  记录属于其他交易日，不再回填，由上层标注跨日
+      legacy     旧记录无 acc 字段，跳过不回填
+      ok         同交易日，diff 为距触发时的交易秒差
+    """
+    if not isinstance(rec, dict):
+        return {"state": "bad", "diff": None}
+    rk = str(rec.get("trade_key") or "")
+    if rk and rk != str(today_key or ""):
+        return {"state": "cross_day", "diff": None}
+    if "acc" not in rec or rec.get("acc") is None:
+        return {"state": "legacy", "diff": None}
+    diff = safe_float(now_acc, 0.0) - safe_float(rec.get("acc"), 0.0)
+    return {"state": "ok", "diff": max(diff, 0.0)}
+
+
+def _fmt_pct(v):
+    if v is None:
+        return "--"
+    return ("+%.2f%%" % v) if v >= 0 else ("%.2f%%" % v)
+
+
+def _fmt_winrate(w):
+    return "样本不足" if w is None else ("胜率%d%%" % round(w * 100))
+
+
+def stall_review_text(summary):
+    """把 stall_review_summary 结果格式化为说人话的复盘文本（每行一个等级）。"""
+    if not isinstance(summary, dict):
+        return "暂无复盘样本"
+    tot = summary.get("total") or {}
+    if not tot.get("n"):
+        return "暂无复盘样本"
+    order = ["A", "B", "C"]
+    grades = [g for g in order if g in summary]
+    grades += [g for g in summary if g not in order and g != "total"]
+    lines = []
+    for g in grades:
+        s = summary[g]
+        if not s.get("n"):
+            continue
+        lines.append(
+            "%s级 %d次，1小时%s 平均%s，4小时%s 平均%s" % (
+                g, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s["avg1"]),
+                _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"])))
+    return "\n".join(lines) if lines else "暂无复盘样本"

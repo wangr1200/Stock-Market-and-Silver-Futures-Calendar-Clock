@@ -57,6 +57,9 @@ try:
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
         stall_grade as _stall_grade, stall_breakout as _stall_breakout,
         stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
+        stall_review_summary as _stall_review_summary,
+        stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
+        stall_vol_placeholder as _stall_vol_placeholder,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -85,6 +88,9 @@ except Exception:
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
         stall_grade as _stall_grade, stall_breakout as _stall_breakout,
         stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
+        stall_review_summary as _stall_review_summary,
+        stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
+        stall_vol_placeholder as _stall_vol_placeholder,
     )
 
 def play_remind_sound():
@@ -4089,6 +4095,7 @@ class ClockWindow(QWidget):
         self._stall_save_tick = 0
         self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
         self._stall_log_tick = 0
+        self._stall_review = None  # 按等级分组的复盘汇总（A/B/C 胜率/均值）
         self._vol_suspect_day = ""  # 成交量字段可疑已报的交易日，每天只报一次
 
         self.silver_data = {
@@ -5496,19 +5503,18 @@ class ClockWindow(QWidget):
             cut = acc - _STALL_WINDOW_SEC - _STALL_KEEP_MARGIN_SEC
             while arr and arr[0][0] < cut:
                 arr.pop(0)
-            # 累计成交量采样：占位常量 467827 跳过；倒退（换源/重置）则清表重记
+            # 累计成交量采样：倒退（换源/重置）则清表重记；占位/常量由纯逻辑按连续不变识别
             cumvol = safe_float(info.get("volume", 0), 0.0)
-            if cumvol > 0 and cumvol != 467827:
+            if cumvol > 0:
                 if self._stall_vol and cumvol < self._stall_vol[-1][1]:
                     self._stall_vol = []
                 self._stall_vol.append((acc, cumvol))
                 while self._stall_vol and self._stall_vol[0][0] < cut:
                     self._stall_vol.pop(0)
-            # 成交量自检：开市满30分钟量仍不变/占位而价格在动，字段位置可疑，每天报一次到 error.log
+            # 成交量自检：开市满30分钟量连续不变/占位而价格在动，字段位置可疑，每天报一次到 error.log
             if (acc >= 1800 and self._vol_suspect_day != tkey
                     and len(arr) >= 2 and arr[-1][1] != arr[0][1]):
-                vol_stuck = (not self._stall_vol
-                             or self._stall_vol[-1][1] <= self._stall_vol[0][1])
+                vol_stuck = (not self._stall_vol or _stall_vol_placeholder(self._stall_vol))
                 if vol_stuck:
                     self._vol_suspect_day = tkey
                     log_error(Exception("stall volume field suspect: cumvol stuck/placeholder"),
@@ -5566,10 +5572,11 @@ class ClockWindow(QWidget):
                 except Exception:
                     records = []
             rec = {"ts": time.time(), "trade_key": self._stall_trade_key.get("AG", ""),
+                   "acc": self._stall_acc.get("AG", 0.0),
                    "direction": direction, "grade": grade, "score": score,
                    "reasons": list(reasons or []), "price": price,
                    "high": high, "low": low,
-                   "outcome_1h": None, "outcome_4h": None}
+                   "outcome_1h": None, "outcome_4h": None, "review_note": ""}
             records = _stall_log_append(records, rec)
             tmp = path + ".tmp"
             with _cfg_lock:
@@ -5580,7 +5587,7 @@ class ClockWindow(QWidget):
             log_error(e, "stall_log")
 
     def _stall_log_fill_outcomes(self):
-        """每约60秒回填触发后1h/4h收益（按信号方向计，墙钟）。"""
+        """每约60秒回填触发后1h/4h收益（按累计交易秒，午休休市不计；跨日不回填）。"""
         try:
             cur = safe_float(self.silver_data.get("price"), 0.0)
             if cur <= 0:
@@ -5592,14 +5599,25 @@ class ClockWindow(QWidget):
                 records = json.load(f)
             if not isinstance(records, list):
                 return
-            now_ts, changed = time.time(), False
+            now_acc = self._stall_acc.get("AG", 0.0)
+            today_key = self._stall_trade_key.get("AG", "")
+            changed = False
             for rec in records:
                 if not isinstance(rec, dict):
                     continue
-                age = now_ts - safe_float(rec.get("ts"), 0.0)
-                if rec.get("outcome_1h") is None and age >= 3600:
+                due = _stall_review_due(rec, now_acc, today_key)
+                state = due["state"]
+                if state == "cross_day":
+                    if not rec.get("review_note"):
+                        rec["review_note"] = "跨交易日,未回填"
+                        changed = True
+                    continue
+                if state != "ok":
+                    continue  # legacy 旧记录无 acc，跳过不回填
+                diff = due["diff"] or 0.0
+                if rec.get("outcome_1h") is None and diff >= 3600:
                     rec["outcome_1h"] = _stall_outcome(rec, cur); changed = True
-                if rec.get("outcome_4h") is None and age >= 14400:
+                if rec.get("outcome_4h") is None and diff >= 14400:
                     rec["outcome_4h"] = _stall_outcome(rec, cur); changed = True
             if changed:
                 tmp = path + ".tmp"
@@ -5607,6 +5625,21 @@ class ClockWindow(QWidget):
                     with open(tmp, "w", encoding="utf-8") as f:
                         json.dump(records, f, ensure_ascii=False)
                     os.replace(tmp, path)
+            self._stall_review = _stall_review_summary(records)
+            self._stall_review_save()
+        except Exception:
+            pass
+
+    def _stall_review_save(self):
+        """把复盘汇总写成说人话的 stall_review.txt（APPDATA\\rili）。"""
+        try:
+            text = _stall_review_text(self._stall_review)
+            path = os.path.join(CONFIG_DIR, "stall_review.txt")
+            tmp = path + ".tmp"
+            with _cfg_lock:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
         except Exception:
             pass
 
@@ -5637,10 +5670,10 @@ class ClockWindow(QWidget):
                         return
             arr = self._stall_series.get("AG", [])
             acc = self._stall_acc.get("AG", 0.0)
-            st = _stall_status(arr, acc)
+            cur = safe_float(self.silver_data.get("price", 0), 0.0)
+            st = _stall_status(arr, acc, current_price=cur)
             if not st["enough"]:
                 return
-            cur = safe_float(self.silver_data.get("price", 0), 0.0)
             alerted = self._stall_alerted.setdefault("AG", set())
             if st["high_price"] is not None and cur > st["high_price"]:
                 alerted.discard("high")

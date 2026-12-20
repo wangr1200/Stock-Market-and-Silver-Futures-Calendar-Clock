@@ -283,6 +283,13 @@ check("箱体位置约72%", _both["box_pct"] is not None and abs(_both["box_pct"
 check("贴上沿位置100", L.stall_box_position(10460, 10380, 10460) == 100.0)
 check("贴下沿位置0", L.stall_box_position(10380, 10380, 10460) == 0.0)
 check("高低相等位置无效", L.stall_box_position(100, 10000, 10000) is None)
+# 实时现价入分级：传 current_price 用实时价算回撤/箱体，缺省回退序列末点
+_rt = [(0, 10380), (7200, 10438)]
+_rt_live = L.stall_status(_rt, 7200, current_price=10400)
+_rt_last = L.stall_status(_rt, 7200)
+check("实时价箱体位置", _rt_live["box_pct"] is not None and abs(_rt_live["box_pct"] - 34.48) < 0.1)
+check("缺省回退末点箱体", _rt_last["box_pct"] is not None and abs(_rt_last["box_pct"] - 100.0) < 0.1)
+check("实时价回撤百分比", _rt_live["high_pct"] is not None and abs(_rt_live["high_pct"] - 0.36) < 0.02)
 
 # ---- 信号分级 stall_grade ----
 # 强做空：LH + 重心下移 + 回撤适中 + 区间宽 + 量能萎缩 => A
@@ -301,6 +308,8 @@ _w = L.stall_grade(_ws, _wst, "long")
 check("弱做多等级C", _w["grade"] == "C" and _w["score"] <= 0)
 check("弱做多区间过窄", "区间过窄,噪音" in _w["reasons"])
 check("无量能数据不崩", _w["vol_ratio"] is None and "量能无数据" not in _w["reasons"])
+check("缺数据项标记", "量能" in _w["missing"] and "关键位" in _w["missing"])
+check("数据不全提示", any("数据不全" in r for r in _w["reasons"]))
 # 量能占位常量（增量为零）=> 无数据
 _pv = L.stall_grade(_gs, _gst, "short", vol_series=[(0, 467827), (5400, 467827), (7200, 467827)])
 check("占位量能判无数据", _pv["vol_ratio"] is None and "量能无数据" in _pv["reasons"])
@@ -311,15 +320,29 @@ check("持久化vol往返", _vround is not None and _vround["vol"] == [(0.0, 100
 _old = L.stall_restore(_payload, "20261220")
 check("旧payload无vol恢复", _old is not None and _old["vol"] == [])
 
-# 方向不对称：同样3分，做多=A，做空=B（门槛更高）
+# 方向不对称 + 新门槛：做多 A>=4；做空 A>=5 且结构+重心同时配合，B>=3
 _asym_st = {"high_price": 10500, "low_price": 10474, "high_pct": 0.57, "low_pct": 0.1}
 _asym_short = L.stall_grade(_gs, _asym_st, "short")
-check("做空3分只到B", _asym_short["score"] == 3 and _asym_short["grade"] == "B")
+check("做空结构重心配合达5分A", _asym_short["score"] >= 5 and _asym_short["grade"] == "A"
+      and "结构LH" in _asym_short["reasons"] and "重心下移" in _asym_short["reasons"])
 _ls = [(0, 10000), (600, 10020), (1800, 10040), (3600, 10060), (5400, 10080), (7200, 10060)]
 _lst = {"high_price": 10080, "low_price": 10000, "high_pct": 0.2, "low_pct": 0.6}
 _asym_long = L.stall_grade(_ls, _lst, "long")
-check("做多3分到A", _asym_long["score"] >= 3 and _asym_long["grade"] == "A")
+check("做多4分以上到A", _asym_long["score"] >= 4 and _asym_long["grade"] == "A")
 check("做空理由含门槛提示", any("做空信号偏弱" in r for r in _asym_short["reasons"]))
+
+# 做空缺结构/重心配合：靠回撤+区间+量能+外盘凑分，达不到 A，只能 B
+_bflat = [(0, 10400), (1800, 10440), (3600, 10400), (5400, 10440), (7200, 10400)]
+_bflat_st = {"high_price": 10440, "low_price": 10400, "high_pct": 0.57, "low_pct": 0.1}
+_bshort = L.stall_grade(_bflat, _bflat_st, "short", vol_series=_gvol, ext_trend=-1)
+check("做空缺配合只到B", _bshort["grade"] == "B" and not (_bshort["reasons"] and "结构LH" in _bshort["reasons"]))
+
+# 插针不误判结构：做多后半段一根向下插针，旧单极值 min 会被骗，均值对比仍判 HL
+_pinl = [(0, 10000), (1200, 10008), (2400, 10016), (3600, 10012),
+         (4800, 10024), (5400, 9900), (6000, 10026), (7200, 10028)]
+_pin_st = {"high_price": 10028, "low_price": 9900, "high_pct": 0.2, "low_pct": 0.5}
+_pin = L.stall_grade(_pinl, _pin_st, "long")
+check("插针不否定做多结构", "结构HL" in _pin["reasons"])
 
 # ---- 关键位/外盘共振 ----
 _kl = L.stall_grade(_ls, _lst, "long", key_levels=[10005])
@@ -352,6 +375,54 @@ check("做多收益为正", abs(L.stall_outcome({"direction": "long", "price": 1
 check("做空跌为正", abs(L.stall_outcome({"direction": "short", "price": 10000}, 9900) - 1.0) < 1e-9)
 check("双停滞原始涨跌", abs(L.stall_outcome({"direction": "dual", "price": 10000}, 9900) + 1.0) < 1e-9)
 check("收益坏数据None", L.stall_outcome({"direction": "long", "price": 0}, 100) is None)
+
+# ---- 按等级分组复盘汇总 ----
+_rev = L.stall_review_summary([
+    {"grade": "A", "outcome_1h": 1.0, "outcome_4h": 2.0},
+    {"grade": "A", "outcome_1h": -1.0, "outcome_4h": None},
+    {"grade": "B", "outcome_1h": 0.5, "outcome_4h": 0.5},
+    {"grade": "C", "outcome_1h": None, "outcome_4h": -0.5},
+    "bad",
+])
+check("复盘A组条数", _rev["A"]["n"] == 2 and _rev["A"]["n1"] == 2)
+check("复盘A组胜率", _rev["A"]["winrate1"] == 0.5 and _rev["A"]["avg4"] == 2.0)
+check("复盘B组全胜", _rev["B"]["n1"] == 1 and _rev["B"]["win1"] == 1)
+check("复盘C组4h负", _rev["C"]["n4"] == 1 and _rev["C"]["win4"] == 0 and _rev["C"]["avg4"] == -0.5)
+check("复盘总样本", _rev["total"]["n"] == 4 and _rev["total"]["n1"] == 3)
+check("复盘总1h均值", abs(_rev["total"]["avg1"] - (1.0 - 1.0 + 0.5) / 3) < 1e-9)
+check("空记录汇总", L.stall_review_summary([])["total"]["n"] == 0)
+
+# ---- 复盘到期判定（按交易秒，午休休市不计；跨日/旧记录不回填）----
+_due_same = L.stall_review_due({"trade_key": "k1", "acc": 1000}, 4600, "k1")
+check("同日满1h交易秒到期", _due_same["state"] == "ok" and _due_same["diff"] == 3600)
+_due_wait = L.stall_review_due({"trade_key": "k1", "acc": 1000}, 2000, "k1")
+check("同日未满等待", _due_wait["state"] == "ok" and _due_wait["diff"] == 1000)
+# 午休/休市期间累计秒不增长：now_acc 与触发时持平，差为 0，午休不计入复盘时长
+_due_break = L.stall_review_due({"trade_key": "k1", "acc": 1000}, 1000, "k1")
+check("午休不计复盘时长", _due_break["state"] == "ok" and _due_break["diff"] == 0)
+_due_cross = L.stall_review_due({"trade_key": "k1", "acc": 1000}, 9000, "k2")
+check("跨交易日不回填", _due_cross["state"] == "cross_day" and _due_cross["diff"] is None)
+_due_legacy = L.stall_review_due({"trade_key": "k1", "price": 10000}, 9000, "k1")
+check("旧记录无acc跳过", _due_legacy["state"] == "legacy" and _due_legacy["diff"] is None)
+_due_neg = L.stall_review_due({"trade_key": "k1", "acc": 5000}, 3000, "k1")
+check("交易秒差钳制非负", _due_neg["state"] == "ok" and _due_neg["diff"] == 0)
+
+# ---- 占位量通用识别：兜底常量/累计量连续满10分钟交易秒不变即判无数据 ----
+check("兜底25000占位", L.stall_vol_placeholder([(0, 25000), (500, 25000), (700, 25000)]))
+check("兜底50000占位", L.stall_vol_placeholder([(0, 50000), (600, 50000), (720, 50000)]))
+check("有量增量非占位", not L.stall_vol_placeholder([(0, 1000), (600, 5000), (720, 6000)]))
+check("不足两点非占位", not L.stall_vol_placeholder([(0, 25000)]))
+
+# ---- 复盘汇总人话文本 ----
+_txt = L.stall_review_text(_rev)
+check("复盘文本A级条数", "A级 2次" in _txt)
+check("复盘文本胜率", "胜率50%" in _txt)
+check("复盘文本均值符号", "+2.00%" in _txt)
+check("复盘文本空样本", L.stall_review_text({"total": {"n": 0}}) == "暂无复盘样本")
+_txt_low = L.stall_review_text({"B": {"n": 1, "n1": 0, "win1": 0, "winrate1": None, "avg1": None,
+                                      "n4": 0, "win4": 0, "winrate4": None, "avg4": None},
+                                "total": {"n": 1}})
+check("复盘样本不足标注", "样本不足" in _txt_low)
 
 
 print()
