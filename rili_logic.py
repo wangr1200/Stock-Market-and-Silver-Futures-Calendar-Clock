@@ -458,6 +458,8 @@ STALL_REPEAT_WINDOW_SEC = 2 * 3600    # 重复提醒：同方向再停滞满2h�
 STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "FOMC", "利率决议")
 STALL_TREND_DEADBAND_PCT = 0.05  # 现价相对昨结 ±0.05% 内视为震荡（无趋势）
 STALL_TREND_MAX_HOURS = 4.0      # 顺势信号：趋势已持续超此时长(交易小时)不再弹，避免追高/追空
+STALL_MIN_CHANGE_PCT = 0.5       # 强顺势：当日涨跌幅绝对值低于此值(%)视为趋势太弱，不弹
+STALL_DIR_MIN_SAMPLE = 3         # 弹窗展示方向历史胜率的最少结案样本数
 
 
 def ag_trade_key(now_dt):
@@ -1177,7 +1179,7 @@ def stall_review_summary(records):
         }
 
     groups, tot = {}, _bucket()
-    by_session, by_source, by_trend = {}, {}, {}
+    by_session, by_source, by_trend, by_dir = {}, {}, {}, {}
 
     def _fill(b, rec):
         tag = str(rec.get("outcome_tag") or "").strip()
@@ -1217,11 +1219,17 @@ def stall_review_summary(records):
         btr = by_trend.setdefault(trend, _bucket())
         btr["n"] += 1
         _fill(btr, rec)
+        direction = str(rec.get("direction") or "").strip()
+        if direction in ("long", "short"):
+            bd = by_dir.setdefault(direction, _bucket())
+            bd["n"] += 1
+            _fill(bd, rec)
     out = {k: _stats(b) for k, b in groups.items()}
     out["total"] = _stats(tot)
     out["by_session"] = {k: _stats(b) for k, b in by_session.items()}
     out["by_source"] = {k: _stats(b) for k, b in by_source.items()}
     out["by_trend"] = {k: _stats(b) for k, b in by_trend.items()}
+    out["by_dir"] = {k: _stats(b) for k, b in by_dir.items()}
     return out
 
 
@@ -1315,6 +1323,7 @@ STALL_CFG_DEFAULTS = {
     "short_a_score": 5,          # 做空 A 级门槛（还需结构+重心配合）
     "macro_window_min": 30,      # 宏观预警：未来多少分钟内重磅数据降档
     "trend_max_hours": STALL_TREND_MAX_HOURS,  # 顺势趋势超此时长(交易小时)不再弹
+    "min_change_pct": STALL_MIN_CHANGE_PCT,    # 强顺势：当日涨跌幅低于此值(%)不弹
 }
 
 
@@ -1347,6 +1356,7 @@ def stall_load_config(cfg):
     out["short_a_score"] = _stall_cfg_num(raw, "short_a_score", out["short_a_score"], 1, 10)
     out["macro_window_min"] = _stall_cfg_num(raw, "macro_window_min", out["macro_window_min"], 1, 240)
     out["trend_max_hours"] = _stall_cfg_float(raw, "trend_max_hours", out["trend_max_hours"], 0.5, 24.0)
+    out["min_change_pct"] = _stall_cfg_float(raw, "min_change_pct", out["min_change_pct"], 0.0, 100.0)
     return out
 
 

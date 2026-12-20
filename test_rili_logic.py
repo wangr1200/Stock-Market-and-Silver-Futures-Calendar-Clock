@@ -595,6 +595,22 @@ check("趋势分组兑现率", _rev3["by_trend"]["顺势"]["tag_win"] == 2
 _txt3 = L.stall_review_text(_rev3)
 check("文本含趋势分组", "按顺势/逆势" in _txt3 and "顺势" in _txt3 and "逆势" in _txt3)
 
+# ---- 复盘按多/空方向分组（弹窗取历史同类胜率）----
+_rev4 = L.stall_review_summary([
+    {"direction": "short", "outcome_1h": 1.0},
+    {"direction": "short", "outcome_1h": -0.5},
+    {"direction": "long", "outcome_1h": 1.0},
+    {"direction": "dual", "outcome_1h": 1.0},
+])
+check("方向分组做空条数", _rev4["by_dir"]["short"]["n"] == 2)
+check("方向分组做空胜率", _rev4["by_dir"]["short"]["n1"] == 2
+      and _rev4["by_dir"]["short"]["win1"] == 1
+      and abs(_rev4["by_dir"]["short"]["winrate1"] - 0.5) < 1e-9
+      and abs(_rev4["by_dir"]["short"]["avg1"] - 0.25) < 1e-9)
+check("方向分组做多条数", _rev4["by_dir"]["long"]["n"] == 1
+      and abs(_rev4["by_dir"]["long"]["winrate1"] - 1.0) < 1e-9)
+check("双停滞不入方向分组", "dual" not in _rev4["by_dir"])
+
 
 
 # ---- 可配置参数：缺失/非法回退默认，合法覆盖 ----
@@ -605,10 +621,13 @@ def _ts(y, m, d, hh=12, mm=0):
 cfg0 = L.stall_load_config({})
 check("默认配置", cfg0["window_sec"] == 7200 and cfg0["short_a_score"] == 5 and cfg0["macro_window_min"] == 30)
 check("趋势时长默认4h", cfg0["trend_max_hours"] == 4.0)
-cfg1 = L.stall_load_config({"stall": {"window_sec": 5400, "short_a_score": 4, "macro_window_min": 15, "trend_max_hours": 3.5}})
-check("配置合法覆盖", cfg1["window_sec"] == 5400 and cfg1["short_a_score"] == 4 and cfg1["macro_window_min"] == 15 and cfg1["trend_max_hours"] == 3.5)
-cfg2 = L.stall_load_config({"stall": {"window_sec": "abc", "short_a_score": 99, "macro_window_min": -5, "trend_max_hours": -1}})
-check("非法值回退钳制", cfg2["window_sec"] == 7200 and cfg2["short_a_score"] == 10 and cfg2["macro_window_min"] == 1 and cfg2["trend_max_hours"] == 0.5)
+check("强顺势阈值默认0.5", cfg0["min_change_pct"] == 0.5)
+cfg1 = L.stall_load_config({"stall": {"window_sec": 5400, "short_a_score": 4, "macro_window_min": 15, "trend_max_hours": 3.5, "min_change_pct": 0.8}})
+check("配置合法覆盖", cfg1["window_sec"] == 5400 and cfg1["short_a_score"] == 4 and cfg1["macro_window_min"] == 15 and cfg1["trend_max_hours"] == 3.5 and cfg1["min_change_pct"] == 0.8)
+cfg2 = L.stall_load_config({"stall": {"window_sec": "abc", "short_a_score": 99, "macro_window_min": -5, "trend_max_hours": -1, "min_change_pct": -1}})
+check("非法值回退钳制", cfg2["window_sec"] == 7200 and cfg2["short_a_score"] == 10 and cfg2["macro_window_min"] == 1 and cfg2["trend_max_hours"] == 0.5 and cfg2["min_change_pct"] == 0.0)
+cfg3 = L.stall_load_config({"stall": {"min_change_pct": "abc"}})
+check("阈值非法回退默认", cfg3["min_change_pct"] == 0.5)
 check("None cfg 回退默认", L.stall_load_config(None)["window_sec"] == 7200)
 
 # ---- 等级校准提示：A≥B≥C 正常，倒挂且样本≥10 才警告 ----

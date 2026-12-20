@@ -71,6 +71,7 @@ try:
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
+        STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -113,6 +114,7 @@ except Exception:
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
+        STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
     )
 
 def play_remind_sound():
@@ -5642,6 +5644,22 @@ class ClockWindow(QWidget):
         except Exception:
             return "", {}
 
+    def _stall_dir_note(self, direction):
+        """弹窗展示该方向历史1h胜率/均值；样本不足或复盘未就绪返回空串。"""
+        try:
+            summary = self._stall_review or {}
+            bucket = (summary.get("by_dir") or {}).get(direction) or {}
+            n1 = bucket.get("n1") or 0
+            wr = bucket.get("winrate1")
+            avg = bucket.get("avg1")
+            if n1 < _STALL_DIR_MIN_SAMPLE or wr is None or avg is None:
+                return ""
+            label = "做空" if direction == "short" else "做多"
+            return "｜历史同类%s信号胜率%.0f%%，平均%+.2f%%（1小时）" % (
+                label, wr * 100.0, avg)
+        except Exception:
+            return ""
+
     def _stall_log_record(self, direction, grade, score, reasons, price, high, low,
                           session="", source="", trend=""):
         """触发记录追加到 stall_log.json（最近500条），供事后复盘等级含金量。"""
@@ -5863,8 +5881,11 @@ class ClockWindow(QWidget):
             ta = _stall_trend_age(self._trend_since, bias, acc, tk,
                                   max_hours=self._stall_cfg["trend_max_hours"])
             self._trend_since = ta["since"]
-            allow_long = bias == "up" and not ta["stale"]
-            allow_short = bias == "down" and not ta["stale"]
+            # 强顺势：当日涨跌幅不足阈值(配置)趋势太弱，信号是噪音，不弹
+            chg_pct = abs(chg) / (cur - chg) * 100 if cur - chg > 0 else 0.0
+            strong = chg_pct >= self._stall_cfg["min_change_pct"]
+            allow_long = bias == "up" and not ta["stale"] and strong
+            allow_short = bias == "down" and not ta["stale"] and strong
             # 重复提醒状态机：首次放行；再停滞满2h可再弹一次(持续停滞)；之后不再重复
             if st["high_stale"] and allow_short:
                 rc_s = _stall_repeat_check(self._stall_repeat, "short", acc)
@@ -5902,8 +5923,8 @@ class ClockWindow(QWidget):
                 lp = self._stall_fmt(st["low_price"])
                 pct = ("%.2f%%" % st["low_pct"]) if st["low_pct"] is not None else "--"
                 tag = st["low_tag"] or "反弹后停滞"
-                msg = "%s 2小时未创新低，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
-                    label, px, lp, tag, pct)
+                msg = "%s %s，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
+                    label, "2小时未创新低", px, lp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "long")
                 msg += suffix
                 exit_dir = "long"
@@ -5918,10 +5939,10 @@ class ClockWindow(QWidget):
                 hp = self._stall_fmt(st["high_price"])
                 pct = ("%.2f%%" % st["high_pct"]) if st["high_pct"] is not None else "--"
                 tag = st["high_tag"] or "回撤后停滞"
-                msg = "%s 2小时未创新高，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
-                    label, px, hp, tag, pct)
+                msg = "%s %s，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
+                    label, "2小时未创新高", px, hp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "short")
-                msg += suffix
+                msg += suffix + self._stall_dir_note("short")
                 exit_dir = "short"
                 title = "顺势做空提示" + ("（持续停滞）" if rc_s["repeated"] else "")
                 self._stall_log_record("short", g.get("grade", ""), g.get("score"),
