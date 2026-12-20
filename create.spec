@@ -5,7 +5,7 @@ a = Analysis(
     ['create.py'],
     pathex=[],
     binaries=[],
-    datas=[('remind.wav', '.'), ('gcp-key.json', '.'), ('config.json', '.')],
+    datas=[('remind.wav', '.'), ('config.json', '.')],
     hiddenimports=[
         "google.auth",
         "google.oauth2",

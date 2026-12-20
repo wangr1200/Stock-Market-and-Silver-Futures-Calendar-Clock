@@ -5626,8 +5626,9 @@ class ClockWindow(QWidget):
                 cp = str(d_obj.get("change_pct", "--"))
                 if cp and cp != "--":
                     pct_txt = cp
-                    _chg0 = safe_float(d_obj.get("change", 0), 0.0)
-                    pct_color = AR_UP if _chg0 >= 0 else AR_DOWN
+                    # 颜色与显示的百分比同口径，避免涨跌额与百分比符号错位
+                    _cpv = safe_float(cp.replace("%", ""), 0.0)
+                    pct_color = AR_UP if _cpv >= 0 else AR_DOWN
                     slot_txt = "较昨收"
             a_w = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
             a_p = f'style="color: {_t}; text-decoration: none;" href="quote:{sym_key}"'
@@ -5792,6 +5793,22 @@ class ClockWindow(QWidget):
         self.tray_icon.setToolTip("桌面市场日历时钟 (运行中)")
         self.tray_icon.activated.connect(self.on_tray_icon_activated)
         self.tray_icon.show()
+
+    def hideEvent(self, event):
+        # 隐藏到托盘后暂停跑马灯动画定时器，避免不可见时空转
+        try:
+            self.marquee_timer.stop()
+        except Exception:
+            pass
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            if not self.marquee_timer.isActive():
+                self.marquee_timer.start(180)
+        except Exception:
+            pass
 
     def closeEvent(self, event: QCloseEvent):
         if self.is_forced_exit:
@@ -6803,6 +6820,18 @@ class ClockWindow(QWidget):
                 else:
                     self.cached_holiday_text = f"距离下一节假日「{h_name}」还有 {days_left} 天"
                 break
+
+        # 节假日表临近过期提醒：表内最晚日期距今天不足 90 天时提示更新
+        try:
+            _max_h = max(datetime.date.fromisoformat(d) for d in HOLIDAY_SCHEDULE.keys())
+            if (_max_h - today).days < 90:
+                suffix = "｜节假日表将到期，请更新"
+                if not self.cached_holiday_text:
+                    self.cached_holiday_text = "节假日表将到期，请更新"
+                elif suffix not in self.cached_holiday_text:
+                    self.cached_holiday_text += suffix
+        except Exception:
+            pass
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
