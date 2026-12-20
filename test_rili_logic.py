@@ -384,8 +384,8 @@ check("箱体持久化往返", _bround is not None and _bround["box"]["high"] ==
 check("旧payload无箱体恢复", _old is not None and _old["box"] is None)
 
 # ---- 触发记录与收益回填 ----
-_recs = L.stall_log_append([{"ts": i} for i in range(600)], {"ts": 9999})
-check("记录截断500条", len(_recs) == 500 and _recs[-1]["ts"] == 9999)
+_recs = L.stall_log_append([{"ts": i} for i in range(6000)], {"ts": 9999})
+check("记录截断5000条", len(_recs) == 5000 and _recs[-1]["ts"] == 9999)
 check("坏记录从空开始", L.stall_log_append("bad", {"ts": 1}) == [{"ts": 1}])
 check("做多收益为正", abs(L.stall_outcome({"direction": "long", "price": 10000}, 10100) - 1.0) < 1e-9)
 check("做空跌为正", abs(L.stall_outcome({"direction": "short", "price": 10000}, 9900) - 1.0) < 1e-9)

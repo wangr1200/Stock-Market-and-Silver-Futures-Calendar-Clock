@@ -5678,6 +5678,15 @@ class ClockWindow(QWidget):
                    "reasons": list(reasons or []), "price": price,
                    "high": high, "low": low, "session": session, "source": source,
                    "trend": trend,
+                   # 特征快照：为将来模型/复盘留样本（触发当时盘面）
+                   "features": {
+                       "chg_pct": safe_float(str(self.silver_data.get("change_pct", "")).replace("%", ""), 0.0),
+                       "range_pct": ((high - low) / price * 100) if price and high and low else None,
+                       "volume": safe_float(self.silver_data.get("volume"), 0.0),
+                       "open_interest": safe_float(self.silver_data.get("open_interest"), 0.0),
+                       "xau_chg_pct": safe_float(str(self.xau_data.get("change_pct", "")).replace("%", ""), 0.0) if hasattr(self, "xau_data") else None,
+                       "trend_hours": (self._trend_since and (self._stall_acc.get("AG", 0.0) - self._trend_since.get("acc", 0.0)) / 3600.0) if getattr(self, "_trend_since", None) else None,
+                   },
                    "outcome_1h": None, "outcome_4h": None, "outcome_tag": None,
                    "review_note": ""}
             records = _stall_log_append(records, rec)
