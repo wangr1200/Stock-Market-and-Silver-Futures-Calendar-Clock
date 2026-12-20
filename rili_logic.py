@@ -415,17 +415,25 @@ FRESHNESS_LABEL = {
 
 # ---------------------------------------------------------------- 停滞（2h 未创新高/新低）
 STALL_WINDOW_SEC = 2 * 3600
+# 判定容差：采样间隔数秒，最早点/极值点距窗口边界总有几秒误差，
+# 留 60s 容差避免边界上 enough/stale 恒为假。
+STALL_TOLERANCE_SEC = 60
+# 序列多保留的余量：让已满 2h 的老高点/低点仍留在序列内参与统计，
+# 否则过滤窗口把 2h 前的点裁掉后，极值点不可能老于窗口。
+STALL_KEEP_MARGIN_SEC = 300
 
 
-def stall_window_filter(series, now, window=STALL_WINDOW_SEC):
-    """保留 [now-window, now] 内的 (ts, price) 序列，价格须有效(>0)，按时间升序。"""
+def stall_window_filter(series, now, window=STALL_WINDOW_SEC,
+                        keep_margin=STALL_KEEP_MARGIN_SEC):
+    """保留 [now-window-keep_margin, now] 内的 (ts, price) 序列，价格须有效(>0)，按时间升序。"""
     if not series:
         return []
-    cut = now - window
+    cut = now - window - keep_margin
     return [(float(t), float(p)) for t, p in series if t >= cut and safe_float(p, 0.0) > 0]
 
 
-def stall_status(series, now, window=STALL_WINDOW_SEC):
+def stall_status(series, now, window=STALL_WINDOW_SEC,
+                 tolerance=STALL_TOLERANCE_SEC):
     """判定窗口内是否已满 window 未创新高 / 未创新低。
 
     返回 dict：
@@ -440,7 +448,7 @@ def stall_status(series, now, window=STALL_WINDOW_SEC):
            "high_stale": False, "low_stale": False}
     if len(pts) < 2:
         return res
-    res["enough"] = (now - pts[0][0]) >= window
+    res["enough"] = (now - pts[0][0]) >= window - tolerance
     if not res["enough"]:
         return res
     high = max(pts, key=lambda x: x[1])
@@ -448,6 +456,6 @@ def stall_status(series, now, window=STALL_WINDOW_SEC):
     res["high_price"], res["high_ts"] = high[1], high[0]
     res["low_price"], res["low_ts"] = low[1], low[0]
     cur = pts[-1][1]
-    res["high_stale"] = (now - high[0]) >= window and cur <= high[1]
-    res["low_stale"] = (now - low[0]) >= window and cur >= low[1]
+    res["high_stale"] = (now - high[0]) >= window - tolerance and cur <= high[1]
+    res["low_stale"] = (now - low[0]) >= window - tolerance and cur >= low[1]
     return res

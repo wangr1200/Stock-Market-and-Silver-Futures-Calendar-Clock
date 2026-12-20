@@ -212,6 +212,13 @@ _s3 = [(_N - _W, 10300), (_N - 100, 10500), (_N, 10490)]
 check("刚创新高不算停滞", L.stall_status(_s3, _N)["high_stale"] is False)
 _s4 = [(_N - _W, 10500), (_N, 10560)]
 check("现价突破高点不算未新高", L.stall_status(_s4, _N)["high_stale"] is False)
+# 边界回归：采样被裁后最早点/极值点差几秒满窗，容差内也应判停滞
+_s5 = [(_N - _W + 3, 10500), (_N - 100, 10400), (_N, 10300)]
+_r5 = L.stall_status(_s5, _N)
+check("差几秒满窗 enough 仍判满", _r5["enough"] is True)
+check("差几秒满窗高点算停滞", _r5["high_stale"] is True)
+_s7 = [(_N - _W, 10400), (_N - 120, 10500), (_N, 10300)]
+check("高点太年轻不算停滞", L.stall_status(_s7, _N)["high_stale"] is False)
 
 print()
 if FAIL:

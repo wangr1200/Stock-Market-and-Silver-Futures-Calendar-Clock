@@ -52,6 +52,7 @@ try:
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
+        STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,6 +76,7 @@ except Exception:
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
+        STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
     )
 
 def play_remind_sound():
@@ -5442,7 +5444,7 @@ class ClockWindow(QWidget):
             now = time.time()
             arr = self._stall_series.setdefault(key, [])
             arr.append((now, p))
-            cut = now - _STALL_WINDOW_SEC
+            cut = now - _STALL_WINDOW_SEC - _STALL_KEEP_MARGIN_SEC
             while arr and arr[0][0] < cut:
                 arr.pop(0)
         except Exception:
