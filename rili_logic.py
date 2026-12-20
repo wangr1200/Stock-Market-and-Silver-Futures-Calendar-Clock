@@ -618,7 +618,8 @@ def _stall_vol_ratio(vol_series):
     return (d_recent / 30.0) / (d_prior / 90.0)
 
 
-def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_trend=0):
+def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_trend=0,
+                short_a_score=STALL_GRADE_SHORT_A_SCORE):
     """停滞信号质量分级 A/B/C：只评质量，不改变方向、不抑制弹窗。
 
     direction: 'long'（未创新低）/ 'short'（未创新高）。
@@ -758,11 +759,11 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
                  else "B" if score >= STALL_GRADE_LONG_B_SCORE else "C")
     else:
         reasons.append("做空信号偏弱,需更强确认")
-        if score >= STALL_GRADE_SHORT_A_SCORE and structure_ok and gravity_ok:
+        if score >= short_a_score and structure_ok and gravity_ok:
             grade = "A"
         elif score >= STALL_GRADE_SHORT_B_SCORE:
             grade = "B"
-            if score >= STALL_GRADE_SHORT_A_SCORE and not (structure_ok and gravity_ok):
+            if score >= short_a_score and not (structure_ok and gravity_ok):
                 reasons.append("做空A级需结构+重心配合")
         else:
             grade = "C"
@@ -1232,3 +1233,269 @@ def stall_review_text(summary):
         for k, s in by_src.items():
             lines.append(_group_line(k, s))
     return "\n".join(lines) if lines else "暂无复盘样本"
+
+
+# ================================================================ 可配置参数
+STALL_CFG_DEFAULTS = {
+    "window_sec": 2 * 3600,      # 停滞窗口（交易秒）
+    "short_a_score": 5,          # 做空 A 级门槛（还需结构+重心配合）
+    "macro_window_min": 30,      # 宏观预警：未来多少分钟内重磅数据降档
+}
+
+
+def _stall_cfg_num(raw, key, default, lo, hi):
+    v = safe_float(raw.get(key), None)
+    if v is None:
+        return default
+    return int(max(lo, min(hi, round(v))))
+
+
+def stall_load_config(cfg):
+    """读取 config.json 的 stall 段；缺失/非法回退默认值，不抛异常。
+
+    返回 {"window_sec": int, "short_a_score": int, "macro_window_min": int}。
+    """
+    out = dict(STALL_CFG_DEFAULTS)
+    if not isinstance(cfg, dict):
+        return out
+    raw = cfg.get("stall")
+    if not isinstance(raw, dict):
+        return out
+    out["window_sec"] = _stall_cfg_num(raw, "window_sec", out["window_sec"], 300, 8 * 3600)
+    out["short_a_score"] = _stall_cfg_num(raw, "short_a_score", out["short_a_score"], 1, 10)
+    out["macro_window_min"] = _stall_cfg_num(raw, "macro_window_min", out["macro_window_min"], 1, 240)
+    return out
+
+
+# ================================================================ 等级校准提示
+STALL_GRADE_MIN_SAMPLE = 10  # 每组结案样本少于此数不做区分度判断
+
+
+def stall_grade_discrimination(summary):
+    """检查 A/B/C 兑现率是否按 A≥B≥C 排序；只报告，不自动改参数。
+
+    summary 顶层 A/B/C 桶需含 tag_resolved、tag_rate（来自 stall_review_summary）。
+    返回 {"warn": bool, "note": str}：样本不足不判断；倒挂才写异常警告。
+    """
+    if not isinstance(summary, dict):
+        return {"warn": False, "note": "样本不足"}
+    rates = {}
+    for g in ("A", "B", "C"):
+        b = summary.get(g)
+        if not isinstance(b, dict):
+            return {"warn": False, "note": "样本不足"}
+        resolved = b.get("tag_resolved") or 0
+        if resolved < STALL_GRADE_MIN_SAMPLE:
+            return {"warn": False, "note": "样本不足"}
+        rate = b.get("tag_rate")
+        if rate is None:
+            return {"warn": False, "note": "样本不足"}
+        rates[g] = rate
+    inverted = rates["A"] < rates["B"] or rates["B"] < rates["C"]
+    note = "等级区分度异常，建议检查评分权重" if inverted else "正常"
+    return {"warn": inverted, "note": note}
+
+
+# ================================================================ 弹窗疲劳统计
+STALL_POPUP_LIMIT = 6  # 单日超过此次数标注弹窗偏多
+
+
+def _rec_dt(rec):
+    ts = safe_float((rec or {}).get("ts"), None)
+    if ts is None:
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(ts)
+    except Exception:
+        return None
+
+
+def stall_popup_day(ts):
+    """时间戳(epoch 秒) -> 本地日期 YYYY-MM-DD；不可解析返回 None。"""
+    dt = _rec_dt({"ts": ts})
+    return dt.strftime("%Y-%m-%d") if dt else None
+
+
+def stall_popup_bump(tally, ts):
+    """弹窗计数 +1，返回新 dict（不改动入参）；tally 为 {日期: 次数}。"""
+    out = dict(tally) if isinstance(tally, dict) else {}
+    day = stall_popup_day(ts)
+    if day:
+        out[day] = int(out.get(day, 0)) + 1
+    return out
+
+
+def stall_popup_recent(tally, now_dt, days=7):
+    """近 days 天每日弹窗数，按日期升序；无记录的日期 n=0。
+
+    返回 [{date, n, over}]，over=True 表示该日超过 STALL_POPUP_LIMIT。
+    """
+    today = now_dt.date()
+    res = []
+    for i in range(days - 1, -1, -1):
+        d = today - datetime.timedelta(days=i)
+        key = d.strftime("%Y-%m-%d")
+        n = int((tally or {}).get(key, 0))
+        res.append({"date": key, "n": n, "over": n > STALL_POPUP_LIMIT})
+    return res
+
+
+def stall_popup_text(tally, now_dt, days=7):
+    """近7天弹窗计数说人话文本；单日超 6 次标注“弹窗偏多”。"""
+    rows = stall_popup_recent(tally, now_dt, days)
+    if not rows:
+        return "弹窗样本不足"
+    parts = []
+    for r in rows:
+        mmdd = r["date"][5:].replace("-", "/")
+        seg = "%s %d次" % (mmdd, r["n"])
+        if r["over"]:
+            seg += "(弹窗偏多，考虑提高门槛)"
+        parts.append(seg)
+    return "近%d天弹窗：%s" % (days, "、".join(parts))
+
+
+# ================================================================ 周度复盘报告
+def _last_week_bounds(now_dt):
+    """上一周（周一 00:00 ~ 周日 23:59:59）的朴素本地时间边界。"""
+    today = now_dt.date()
+    monday_this = today - datetime.timedelta(days=today.weekday())
+    prev_monday = monday_this - datetime.timedelta(days=7)
+    prev_sunday = prev_monday + datetime.timedelta(days=6)
+    start = datetime.datetime.combine(prev_monday, datetime.time())
+    end = datetime.datetime.combine(prev_sunday, datetime.time(23, 59, 59))
+    return start, end
+
+
+def _stall_week_bucket():
+    return {"n": 0, "n1": 0, "win1": 0, "sum1": 0.0,
+            "n4": 0, "win4": 0, "sum4": 0.0,
+            "tag_win": 0, "tag_lose": 0}
+
+
+def _stall_week_stats(b):
+    resolved = b["tag_win"] + b["tag_lose"]
+    return {
+        "n": b["n"],
+        "n1": b["n1"], "win1": b["win1"],
+        "winrate1": (b["win1"] / b["n1"]) if b["n1"] else None,
+        "avg1": (b["sum1"] / b["n1"]) if b["n1"] else None,
+        "n4": b["n4"], "win4": b["win4"],
+        "winrate4": (b["win4"] / b["n4"]) if b["n4"] else None,
+        "avg4": (b["sum4"] / b["n4"]) if b["n4"] else None,
+        "tag_win": b["tag_win"], "tag_lose": b["tag_lose"],
+        "tag_resolved": resolved,
+        "tag_rate": (b["tag_win"] / resolved) if resolved else None,
+    }
+
+
+def _stall_week_fill(b, rec):
+    b["n"] += 1
+    tag = str(rec.get("outcome_tag") or "").strip()
+    if tag == "兑现":
+        b["tag_win"] += 1
+    elif tag == "失效":
+        b["tag_lose"] += 1
+    for key, nk, wk, sk in (("outcome_1h", "n1", "win1", "sum1"),
+                            ("outcome_4h", "n4", "win4", "sum4")):
+        v = rec.get(key)
+        v = safe_float(v, None) if v is not None else None
+        if v is None:
+            continue
+        b[nk] += 1
+        b[sk] += v
+        if v > 0:
+            b[wk] += 1
+
+
+def stall_weekly_report(records, now_dt):
+    """汇总上周触发记录：等级/多空/时段分组的胜率、兑现率、平均收益。
+
+    样本不足的桶胜率/兑现率/均值为 None；最佳/最差时段在无结案样本时为 None。
+    返回结构化 dict，供 stall_weekly_text 渲染。
+    """
+    start, end = _last_week_bounds(now_dt)
+    grades, dirs, sess = {}, {}, {}
+    total = _stall_week_bucket()
+    week_recs = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        dt = _rec_dt(rec)
+        if dt is None or not (start <= dt <= end):
+            continue
+        week_recs.append(rec)
+        g = str(rec.get("grade") or "?").strip() or "?"
+        gb = grades.setdefault(g, _stall_week_bucket())
+        _stall_week_fill(gb, rec)
+        _stall_week_fill(total, rec)
+        d = str(rec.get("direction") or "").strip()
+        if d in ("long", "short"):
+            db = dirs.setdefault(d, _stall_week_bucket())
+            _stall_week_fill(db, rec)
+        s = str(rec.get("session") or "未知").strip() or "未知"
+        sb = sess.setdefault(s, _stall_week_bucket())
+        _stall_week_fill(sb, rec)
+
+    def _best_worst():
+        rated = []
+        for label, b in sess.items():
+            st = _stall_week_stats(b)
+            if st["tag_resolved"] > 0 and st["tag_rate"] is not None:
+                rated.append((label, st["tag_rate"]))
+        if not rated:
+            return None, None
+        rated.sort(key=lambda x: x[1])
+        worst = {"label": rated[0][0], "tag_rate": rated[0][1]}
+        best = {"label": rated[-1][0], "tag_rate": rated[-1][1]}
+        return best, worst
+
+    best, worst = _best_worst()
+    return {
+        "week_start": start.strftime("%Y-%m-%d"),
+        "week_end": end.strftime("%Y-%m-%d"),
+        "total": _stall_week_stats(total),
+        "grades": {k: _stall_week_stats(b) for k, b in grades.items()},
+        "dirs": {k: _stall_week_stats(b) for k, b in dirs.items()},
+        "sessions": {k: _stall_week_stats(b) for k, b in sess.items()},
+        "best_session": best,
+        "worst_session": worst,
+        "count": len(week_recs),
+    }
+
+
+def _stall_week_line(label, s):
+    return "%s %d次，1小时%s 平均%s，4小时%s 平均%s，%s" % (
+        label, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s["avg1"]),
+        _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"]), _fmt_tagrate(s.get("tag_rate")))
+
+
+def stall_weekly_text(report):
+    """周度复盘说人话文本；样本不足的项写“样本不足”，不硬算。"""
+    if not isinstance(report, dict) or not report.get("count"):
+        return "上周无停滞信号样本"
+    lines = ["上周（%s~%s）触发 %d 次" % (
+        report["week_start"], report["week_end"], report["count"])]
+    for g in ("A", "B", "C"):
+        s = report["grades"].get(g)
+        if s and s["n"]:
+            lines.append(_stall_week_line(g + "级", s))
+    dmap = {"long": "做多", "short": "做空"}
+    for d, label in dmap.items():
+        s = report["dirs"].get(d)
+        if s and s["n"]:
+            lines.append(_stall_week_line(label, s))
+        else:
+            lines.append("%s：样本不足" % label)
+    best, worst = report.get("best_session"), report.get("worst_session")
+    if best:
+        lines.append("最佳时段：%s 兑现率%d%%" % (
+            best["label"], round(best["tag_rate"] * 100)))
+    else:
+        lines.append("最佳时段：样本不足")
+    if worst:
+        lines.append("最差时段：%s 兑现率%d%%" % (
+            worst["label"], round(worst["tag_rate"] * 100)))
+    else:
+        lines.append("最差时段：样本不足")
+    return "\n".join(lines)

@@ -44,3 +44,7 @@ gcp-key*.json
 *.log
 today_report.txt
 *_report.txt
+
+# 停滞提醒运行期数据（APPDATA\rili，不入库）
+stall_*.json
+stall_*.txt

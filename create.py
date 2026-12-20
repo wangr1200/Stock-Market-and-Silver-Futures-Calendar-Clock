@@ -65,6 +65,10 @@ try:
         stall_downgrade as _stall_downgrade, stall_position_note as _stall_position_note,
         stall_repeat_check as _stall_repeat_check, stall_source_note as _stall_source_note,
         stall_trim_reasons as _stall_trim_reasons,
+        stall_load_config as _stall_load_config,
+        stall_grade_discrimination as _stall_grade_discrimination,
+        stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
+        stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -101,6 +105,10 @@ except Exception:
         stall_downgrade as _stall_downgrade, stall_position_note as _stall_position_note,
         stall_repeat_check as _stall_repeat_check, stall_source_note as _stall_source_note,
         stall_trim_reasons as _stall_trim_reasons,
+        stall_load_config as _stall_load_config,
+        stall_grade_discrimination as _stall_grade_discrimination,
+        stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
+        stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
     )
 
 def play_remind_sound():
@@ -4103,6 +4111,8 @@ class ClockWindow(QWidget):
         self._stall_trade_key = {"AG": ""}
         self._stall_vol = []  # [(trade_sec, 累计成交量)]，供信号分级量能项
         self._stall_repeat = {}  # {direction: {acc, count}} 重复提醒状态机
+        self._stall_cfg = _stall_load_config(_load_cfg())  # stall 段可配置参数，缺失回退默认
+        self._stall_popup = self._stall_popup_load()  # {日期: 弹窗次数} 疲劳统计
         self._stall_save_tick = 0
         self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
         self._stall_log_tick = 0
@@ -4196,6 +4206,7 @@ class ClockWindow(QWidget):
         self.init_ui()
         self.load_settings()
         self._stall_load()
+        self._stall_weekly_refresh()
         self.init_tray()
         self.init_workers()
         cleanup_cache()
@@ -5580,15 +5591,17 @@ class ClockWindow(QWidget):
         try:
             g = _stall_grade(arr, st, direction, vol_series=list(self._stall_vol),
                              key_levels=self._stall_key_levels(),
-                             ext_trend=self._stall_ext_trend())
+                             ext_trend=self._stall_ext_trend(),
+                             short_a_score=self._stall_cfg["short_a_score"])
             now_dt = now_cn().replace(tzinfo=None)
             session = _stall_session_label(now_dt)
-            # 宏观预警：30分钟内重磅数据→打乱理由并降一档；无日历数据注明
+            # 宏观预警：配置分钟数内重磅数据→打乱理由并降一档；无日历数据注明
             try:
                 events = get_dynamic_macro_events()
             except Exception:
                 events = []
-            macro = _stall_macro_alert(events, now_dt)
+            macro = _stall_macro_alert(events, now_dt,
+                                       within_min=self._stall_cfg["macro_window_min"])
             if macro["reason"]:
                 g["reasons"].append(macro["reason"])
             if macro["hit"]:
@@ -5693,16 +5706,66 @@ class ClockWindow(QWidget):
         except Exception:
             pass
 
-    def _stall_review_save(self):
-        """把复盘汇总写成说人话的 stall_review.txt（APPDATA\\rili）。"""
+    def _stall_load_logs(self):
+        """读 stall_log.json 全量触发记录；损坏/缺失返回空 list，不报错。"""
         try:
-            text = _stall_review_text(self._stall_review)
+            path = os.path.join(CONFIG_DIR, "stall_log.json")
+            if not os.path.exists(path):
+                return []
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _stall_review_save(self):
+        """把复盘汇总写成说人话的 stall_review.txt；顶部校准警告，末尾弹窗疲劳统计。"""
+        try:
+            lines = []
+            disc = _stall_grade_discrimination(self._stall_review)
+            if disc["warn"]:
+                lines.append("⚠ " + disc["note"])
+            body = _stall_review_text(self._stall_review)
+            if body and body != "暂无复盘样本":
+                lines.append(body)
+            now_dt = now_cn().replace(tzinfo=None)
+            lines.append(_stall_popup_text(self._stall_popup, now_dt))
+            text = "\n".join(lines)
             path = os.path.join(CONFIG_DIR, "stall_review.txt")
             tmp = path + ".tmp"
             with _cfg_lock:
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.write(text)
                 os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _stall_weekly_refresh(self):
+        """每周一首次启动生成 stall_weekly.txt；非周一不重算，同一周不重复写。"""
+        try:
+            now_dt = now_cn().replace(tzinfo=None)
+            if now_dt.weekday() != 0:
+                return
+            flag_path = os.path.join(CONFIG_DIR, "stall_weekly.json")
+            done = {}
+            if os.path.exists(flag_path):
+                try:
+                    with open(flag_path, encoding="utf-8") as f:
+                        done = json.load(f)
+                except Exception:
+                    done = {}
+            rep = _stall_weekly_report(self._stall_load_logs(), now_dt)
+            if done.get("week_start") == rep["week_start"]:
+                return
+            text = _stall_weekly_text(rep)
+            path = os.path.join(CONFIG_DIR, "stall_weekly.txt")
+            tmp = path + ".tmp"
+            with _cfg_lock:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+            with open(flag_path, "w", encoding="utf-8") as f:
+                json.dump({"week_start": rep["week_start"]}, f, ensure_ascii=False)
         except Exception:
             pass
 
@@ -5736,7 +5799,8 @@ class ClockWindow(QWidget):
             arr = list(self._stall_series.get("AG", []))
             acc = self._stall_acc.get("AG", 0.0)
             cur = safe_float(self.silver_data.get("price", 0), 0.0)
-            st = _stall_status(arr, acc, current_price=cur)
+            st = _stall_status(arr, acc, current_price=cur,
+                               window=self._stall_cfg["window_sec"])
             if not st["enough"]:
                 return
             alerted = self._stall_alerted.setdefault("AG", set())
@@ -5813,6 +5877,7 @@ class ClockWindow(QWidget):
                                        source=g.get("source", cur_source))
             play_remind_sound()
             SilentTipDialog(title, msg).exec_()
+            self._stall_popup_bump()
         except Exception:
             pass
 
@@ -5858,6 +5923,38 @@ class ClockWindow(QWidget):
             self._stall_last_open_ts["AG"] = None
         except Exception:
             pass
+
+    def _stall_popup_load(self):
+        """读 stall_popup.json 的每日弹窗计数；损坏/缺失返回空 dict，不报错。"""
+        try:
+            path = os.path.join(CONFIG_DIR, "stall_popup.json")
+            if not os.path.exists(path):
+                return {}
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {str(k): int(v) for k, v in data.items()}
+        except Exception:
+            pass
+        return {}
+
+    def _stall_popup_save(self):
+        """原子写每日弹窗计数 stall_popup.json。"""
+        try:
+            path = os.path.join(CONFIG_DIR, "stall_popup.json")
+            tmp = path + ".tmp"
+            with _cfg_lock:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(self._stall_popup, f, ensure_ascii=False)
+                os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _stall_popup_bump(self):
+        """一次停滞信号弹窗计数 +1 并落盘；返回当前累计 dict。"""
+        self._stall_popup = _stall_popup_bump(self._stall_popup, time.time())
+        self._stall_popup_save()
+        return self._stall_popup
 
     def on_silver_data_updated(self, info):
         self.silver_data.update(info)

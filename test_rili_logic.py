@@ -554,6 +554,71 @@ check("文本含时段分组", "按时段" in _txt2 and "夜盘" in _txt2)
 check("文本含数据源分组", "按数据源" in _txt2 and "东财" in _txt2)
 
 
+# ---- 可配置参数：缺失/非法回退默认，合法覆盖 ----
+def _ts(y, m, d, hh=12, mm=0):
+    return datetime.datetime(y, m, d, hh, mm).timestamp()
+
+
+cfg0 = L.stall_load_config({})
+check("默认配置", cfg0["window_sec"] == 7200 and cfg0["short_a_score"] == 5 and cfg0["macro_window_min"] == 30)
+cfg1 = L.stall_load_config({"stall": {"window_sec": 5400, "short_a_score": 4, "macro_window_min": 15}})
+check("配置合法覆盖", cfg1["window_sec"] == 5400 and cfg1["short_a_score"] == 4 and cfg1["macro_window_min"] == 15)
+cfg2 = L.stall_load_config({"stall": {"window_sec": "abc", "short_a_score": 99, "macro_window_min": -5}})
+check("非法值回退钳制", cfg2["window_sec"] == 7200 and cfg2["short_a_score"] == 10 and cfg2["macro_window_min"] == 1)
+check("None cfg 回退默认", L.stall_load_config(None)["window_sec"] == 7200)
+
+# ---- 等级校准提示：A≥B≥C 正常，倒挂且样本≥10 才警告 ----
+def _b(resolved, rate):
+    return {"tag_resolved": resolved, "tag_rate": rate}
+
+
+ok = L.stall_grade_discrimination({"A": _b(10, 0.7), "B": _b(10, 0.6), "C": _b(10, 0.5)})
+check("校准正常不警告", ok["warn"] is False and ok["note"] == "正常")
+bad = L.stall_grade_discrimination({"A": _b(10, 0.5), "B": _b(10, 0.6), "C": _b(10, 0.7)})
+check("校准倒挂警告", bad["warn"] is True and "区分度异常" in bad["note"])
+low = L.stall_grade_discrimination({"A": _b(3, 0.7), "B": _b(10, 0.6), "C": _b(10, 0.5)})
+check("校准样本不足不判断", low["warn"] is False and low["note"] == "样本不足")
+check("校准非dict", L.stall_grade_discrimination(None)["note"] == "样本不足")
+
+# ---- 弹窗疲劳统计：日计数累加、近7天、超6偏多 ----
+t0 = {}
+t1 = L.stall_popup_bump(t0, _ts(2026, 12, 18, 10, 0))
+check("弹窗计数+1不改入参", t1["2026-12-18"] == 1 and t0 == {})
+t2 = L.stall_popup_bump(t1, _ts(2026, 12, 18, 11, 0))
+check("同日累加", t2["2026-12-18"] == 2)
+recent = L.stall_popup_recent(t2, dt(2026, 12, 18, 12, 0), 7)
+check("近7天条数与当日", len(recent) == 7 and recent[-1]["date"] == "2026-12-18" and recent[-1]["n"] == 2)
+over = {}
+for _ in range(7):
+    over = L.stall_popup_bump(over, _ts(2026, 12, 18, 10, 0))
+r2 = L.stall_popup_recent(over, dt(2026, 12, 18, 12, 0), 7)
+check("超6标记偏多", r2[-1]["over"] is True)
+txtp = L.stall_popup_text(over, dt(2026, 12, 18, 12, 0))
+check("疲劳文本含偏多且短日期", "弹窗偏多" in txtp and "2026" not in txtp)
+
+# ---- 周度复盘报告：上周分等级/多空/时段，排除本周；空样本不硬算 ----
+now = dt(2026, 12, 21, 9, 0)
+recs = [
+    {"ts": _ts(2026, 12, 15, 21, 30), "grade": "A", "direction": "long", "session": "夜盘", "outcome_tag": "兑现", "outcome_1h": 0.3},
+    {"ts": _ts(2026, 12, 15, 22, 0), "grade": "A", "direction": "long", "session": "夜盘", "outcome_tag": "兑现", "outcome_1h": 0.2},
+    {"ts": _ts(2026, 12, 16, 10, 0), "grade": "B", "direction": "short", "session": "上午", "outcome_tag": "失效", "outcome_1h": -0.2},
+    {"ts": _ts(2026, 12, 16, 10, 30), "grade": "B", "direction": "short", "session": "上午", "outcome_tag": "失效", "outcome_1h": -0.1},
+    {"ts": _ts(2026, 12, 21, 9, 0), "grade": "A", "direction": "long", "session": "夜盘", "outcome_tag": "兑现"},
+]
+rep = L.stall_weekly_report(recs, now)
+check("周度排除本周", rep["count"] == 4)
+check("周度等级分桶", rep["grades"]["A"]["n"] == 2 and rep["grades"]["B"]["n"] == 2)
+check("周度多空分桶", rep["dirs"]["long"]["n"] == 2 and rep["dirs"]["short"]["n"] == 2)
+check("周度最佳时段夜盘", rep["best_session"]["label"] == "夜盘" and abs(rep["best_session"]["tag_rate"] - 1.0) < 1e-9)
+check("周度最差时段上午", rep["worst_session"]["label"] == "上午" and rep["worst_session"]["tag_rate"] == 0.0)
+txtw = L.stall_weekly_text(rep)
+check("周度文本含等级", "A级" in txtw and "B级" in txtw)
+check("周度文本含多空", "做多" in txtw and "做空" in txtw)
+rep0 = L.stall_weekly_report([], now)
+check("周度空样本计数", rep0["count"] == 0)
+check("周度空文本", "上周无停滞信号样本" in L.stall_weekly_text(rep0))
+
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
