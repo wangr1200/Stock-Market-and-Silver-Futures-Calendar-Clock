@@ -220,6 +220,55 @@ check("差几秒满窗高点算停滞", _r5["high_stale"] is True)
 _s7 = [(_N - _W, 10400), (_N - 120, 10500), (_N, 10300)]
 check("高点太年轻不算停滞", L.stall_status(_s7, _N)["high_stale"] is False)
 
+# ---- 交易秒累计：午休不计时 / 跨段累计 ----
+# 午休不计时：累计交易秒已满窗，但高点是午休前 100s 交易秒内出现的，
+# 午休没被计入交易秒，下午开盘高点仍年轻，不应判停滞
+_s_rest = [(0, 10400), (7100, 10500), (7200, 10400)]
+_r_rest = L.stall_status(_s_rest, 7200)
+check("午休不计秒高点不老", _r_rest["enough"] is True and _r_rest["high_stale"] is False)
+# 跨段累计：夜盘段 0..3000 + 日盘段 3000..7200 连续编号，夜盘高点满窗未突破
+_s_cross = [(0, 10500), (3000, 10400), (7200, 10300)]
+_r_cross = L.stall_status(_s_cross, 7200)
+check("夜盘日盘跨段累计满窗", _r_cross["enough"] is True and _r_cross["high_stale"] is True)
+
+# ---- 分档：贴高/回撤、贴低/反弹 ----
+_s_near_h = [(0, 10500), (7200, 10495)]
+_r_near_h = L.stall_status(_s_near_h, 7200)
+check("贴高横盘标签", _r_near_h["high_stale"] is True and _r_near_h["high_tag"] == "贴高横盘")
+check("贴高回撤小于阈值", _r_near_h["high_pct"] is not None and _r_near_h["high_pct"] < L.STALL_NEAR_PCT)
+_s_dd = [(0, 10500), (7200, 10400)]
+_r_dd = L.stall_status(_s_dd, 7200)
+check("回撤后停滞标签", _r_dd["high_stale"] is True and _r_dd["high_tag"] == "回撤后停滞")
+check("回撤百分比已计算", _r_dd["high_pct"] is not None and abs(_r_dd["high_pct"] - (10500 - 10400) / 10500 * 100) < 1e-6)
+_s_near_l = [(0, 10000), (7200, 10004)]
+_r_near_l = L.stall_status(_s_near_l, 7200)
+check("贴低横盘标签", _r_near_l["low_stale"] is True and _r_near_l["low_tag"] == "贴低横盘")
+_s_bounce = [(0, 10000), (7200, 10100)]
+_r_bounce = L.stall_status(_s_bounce, 7200)
+check("反弹后停滞标签", _r_bounce["low_stale"] is True and _r_bounce["low_tag"] == "反弹后停滞")
+
+# ---- 交易日 key 归属 ----
+check("周一晚夜盘归周二", L.ag_trade_key(dt(2026, 12, 21, 21, 0)) == "20261222")
+check("凌晨夜盘归当日", L.ag_trade_key(dt(2026, 12, 22, 1, 0)) == "20261222")
+check("日盘归当日", L.ag_trade_key(dt(2026, 12, 22, 10, 0)) == "20261222")
+check("周五晚夜盘归周一", L.ag_trade_key(dt(2026, 12, 18, 21, 0)) == "20261221")
+check("外盘自然日 key", L.nat_trade_key(dt(2026, 12, 22, 15, 0)) == "20261222")
+
+# ---- 持久化恢复 / 跨日丢弃 / 损坏丢弃 ----
+_payload = {"trade_key": "20261220", "acc": 5000.0,
+            "series": [[0, 10400], [5000, 10300]], "alerted": ["high"]}
+_res = L.stall_restore(_payload, "20261220")
+check("同交易日恢复", _res is not None and len(_res["series"]) == 2
+      and _res["alerted"] == {"high"} and _res["acc"] == 5000.0)
+check("跨交易日丢弃", L.stall_restore(_payload, "20261221") is None)
+_bad = dict(_payload); _bad["series"] = "bad"
+check("结构损坏丢弃", L.stall_restore(_bad, "20261220") is None)
+check("非 dict 丢弃", L.stall_restore([1, 2], "20261220") is None)
+_ser = [(0, 10400), (5000, 10300)]
+_ser_payload = L.stall_serialize(_ser, {"high"}, 5000.0, "20261220")
+_round = L.stall_restore(_ser_payload, "20261220")
+check("序列化往返一致", _round is not None and _round["series"] == _ser)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))

@@ -421,34 +421,72 @@ STALL_TOLERANCE_SEC = 60
 # 序列多保留的余量：让已满 2h 的老高点/低点仍留在序列内参与统计，
 # 否则过滤窗口把 2h 前的点裁掉后，极值点不可能老于窗口。
 STALL_KEEP_MARGIN_SEC = 300
+# 贴高/贴低横盘阈值（%）：现价距区间高/低点小于该值视为横盘，否则记回撤/反弹
+STALL_NEAR_PCT = 0.1
 
 
-def stall_window_filter(series, now, window=STALL_WINDOW_SEC,
+def ag_trade_key(now_dt):
+    """期货交易日 key（YYYYMMDD）：夜盘 21:00 起归次一工作日，凌晨 00:00–02:30 归当日，其余归当日。"""
+    d = now_dt.date()
+    if now_dt.time() >= datetime.time(21, 0):
+        d = next_workday(d + datetime.timedelta(days=1))
+    return d.strftime("%Y%m%d")
+
+
+def nat_trade_key(now_dt):
+    """外盘按自然日 key（YYYYMMDD）。"""
+    return now_dt.date().strftime("%Y%m%d")
+
+
+def stall_window_filter(series, now_acc, window=STALL_WINDOW_SEC,
                         keep_margin=STALL_KEEP_MARGIN_SEC):
-    """保留 [now-window-keep_margin, now] 内的 (ts, price) 序列，价格须有效(>0)，按时间升序。"""
+    """保留交易秒在 [now_acc-window-keep_margin, now_acc] 内的 (trade_sec, price)，价格须有效(>0)。"""
     if not series:
         return []
-    cut = now - window - keep_margin
+    cut = now_acc - window - keep_margin
     return [(float(t), float(p)) for t, p in series if t >= cut and safe_float(p, 0.0) > 0]
 
 
-def stall_status(series, now, window=STALL_WINDOW_SEC,
-                 tolerance=STALL_TOLERANCE_SEC):
-    """判定窗口内是否已满 window 未创新高 / 未创新低。
+def stall_drawdown_pct(cur, ext):
+    """现价相对区间高点回撤百分比；现价/高点无效返回 None。"""
+    cur = safe_float(cur, 0.0)
+    ext = safe_float(ext, 0.0)
+    if cur <= 0 or ext <= 0:
+        return None
+    return (ext - cur) / ext * 100.0
 
-    返回 dict：
-      enough      序列覆盖时长是否已满 window（不足不判，避免开机采样不足误报）
-      high_price/high_ts, low_price/low_ts  窗口内最高/最低点及其时间
-      high_stale  窗口高点出现满 window 未被突破，且现价未再破高
-      low_stale   窗口低点出现满 window 未被突破，且现价未再破低
+
+def stall_bounce_pct(cur, ext):
+    """现价相对区间低点反弹百分比；现价/低点无效返回 None。"""
+    cur = safe_float(cur, 0.0)
+    ext = safe_float(ext, 0.0)
+    if cur <= 0 or ext <= 0:
+        return None
+    return (cur - ext) / ext * 100.0
+
+
+def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
+                 tolerance=STALL_TOLERANCE_SEC):
+    """判定按累计交易秒（非墙钟）是否已满 window 未创新高 / 未创新低。
+
+    series 每项 (trade_sec, price)，trade_sec 为当前交易日累计开市秒数；
+    now_acc 为当前累计交易秒。返回 dict：
+      enough      序列覆盖交易时长是否已满 window（不足不判，避免开机采样不足误报）
+      high_price/high_ts, low_price/low_ts  窗口内最高/最低点及其交易秒
+      high_stale  高点出现满 window 未被突破，且现价未再破高
+      low_stale   低点出现满 window 未被突破，且现价未再破低
+      high_pct/low_pct  现价距高点回撤% / 距低点反弹%
+      high_tag/low_tag  贴高横盘/回撤后停滞；贴低横盘/反弹后停滞
     """
-    pts = stall_window_filter(series, now, window)
+    pts = stall_window_filter(series, now_acc, window)
     res = {"enough": False, "high_price": None, "high_ts": None,
            "low_price": None, "low_ts": None,
-           "high_stale": False, "low_stale": False}
+           "high_stale": False, "low_stale": False,
+           "high_pct": None, "low_pct": None,
+           "high_tag": "", "low_tag": ""}
     if len(pts) < 2:
         return res
-    res["enough"] = (now - pts[0][0]) >= window - tolerance
+    res["enough"] = (now_acc - pts[0][0]) >= window - tolerance
     if not res["enough"]:
         return res
     high = max(pts, key=lambda x: x[1])
@@ -456,6 +494,58 @@ def stall_status(series, now, window=STALL_WINDOW_SEC,
     res["high_price"], res["high_ts"] = high[1], high[0]
     res["low_price"], res["low_ts"] = low[1], low[0]
     cur = pts[-1][1]
-    res["high_stale"] = (now - high[0]) >= window - tolerance and cur <= high[1]
-    res["low_stale"] = (now - low[0]) >= window - tolerance and cur >= low[1]
+    res["high_stale"] = (now_acc - high[0]) >= window - tolerance and cur <= high[1]
+    res["low_stale"] = (now_acc - low[0]) >= window - tolerance and cur >= low[1]
+    res["high_pct"] = stall_drawdown_pct(cur, high[1])
+    res["low_pct"] = stall_bounce_pct(cur, low[1])
+    if res["high_stale"]:
+        near = res["high_pct"] is not None and res["high_pct"] < STALL_NEAR_PCT
+        res["high_tag"] = "贴高横盘" if near else "回撤后停滞"
+    if res["low_stale"]:
+        near = res["low_pct"] is not None and res["low_pct"] < STALL_NEAR_PCT
+        res["low_tag"] = "贴低横盘" if near else "反弹后停滞"
     return res
+
+
+def stall_serialize(series, alerted, acc, trade_key):
+    """持久化序列/已提醒方向/累计交易秒/交易日 key 为可 JSON 化结构。"""
+    return {
+        "trade_key": str(trade_key or ""),
+        "acc": round(float(acc), 3),
+        "series": [[round(float(s), 3), float(p)] for s, p in series],
+        "alerted": sorted(set(str(x) for x in (alerted or []))),
+    }
+
+
+def stall_restore(payload, today_key):
+    """校验持久化结构与交易日一致；返回 {trade_key, acc, series, alerted}，否则 None。
+
+    跨交易日、文件损坏、series 非法均丢弃（返回 None）。
+    """
+    if not isinstance(payload, dict):
+        return None
+    tk = str(payload.get("trade_key") or "")
+    if not tk or tk != str(today_key or ""):
+        return None
+    raw = payload.get("series")
+    if not isinstance(raw, list):
+        return None
+    series = []
+    for row in raw:
+        try:
+            s = float(row[0])
+            p = float(row[1])
+            if p > 0:
+                series.append((s, p))
+        except Exception:
+            continue
+    if not series:
+        return None
+    al = payload.get("alerted")
+    alerted = {x for x in (al or []) if x in ("high", "low")} if isinstance(al, list) else set()
+    return {
+        "trade_key": tk,
+        "acc": safe_float(payload.get("acc", 0.0), 0.0),
+        "series": series,
+        "alerted": alerted,
+    }
