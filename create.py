@@ -53,9 +53,8 @@ try:
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
-        ag_trade_key as _ag_trade_key, nat_trade_key as _nat_trade_key,
+        ag_trade_key as _ag_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
-        stall_alert_title as _stall_alert_title,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,9 +79,8 @@ except Exception:
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
-        ag_trade_key as _ag_trade_key, nat_trade_key as _nat_trade_key,
+        ag_trade_key as _ag_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
-        stall_alert_title as _stall_alert_title,
     )
 
 def play_remind_sound():
@@ -4065,12 +4063,12 @@ class ClockWindow(QWidget):
         self.ag_contract = DEFAULT_AG_CONTRACT
         self.au_contract = DEFAULT_AU_CONTRACT
 
-        # 2h 停滞提醒：AG/XAG 各自按累计交易秒滚动序列 [(trade_sec, price)]，方向去重集合 high/low
-        self._stall_series = {"AG": [], "XAG": []}
-        self._stall_alerted = {"AG": set(), "XAG": set()}
-        self._stall_acc = {"AG": 0.0, "XAG": 0.0}
-        self._stall_last_open_ts = {"AG": None, "XAG": None}
-        self._stall_trade_key = {"AG": "", "XAG": ""}
+        # 2h 停滞提醒：仅沪银按累计交易秒滚动序列 [(trade_sec, price)]，方向去重集合 high/low
+        self._stall_series = {"AG": []}
+        self._stall_alerted = {"AG": set()}
+        self._stall_acc = {"AG": 0.0}
+        self._stall_last_open_ts = {"AG": None}
+        self._stall_trade_key = {"AG": ""}
         self._stall_save_tick = 0
 
         self.silver_data = {
@@ -5444,38 +5442,34 @@ class ClockWindow(QWidget):
         # 佣金已作为资金表内一列，不再单独渲染；保留空转以兼容调用方
         return
 
-    # ---- 2h 停滞提醒：AG/XAG 按累计交易秒滚动序列，满 2h 未创新高/新低弹窗一次 ----
-    def _stall_trade_key_for(self, key, now_dt):
-        return _ag_trade_key(now_dt) if key == "AG" else _nat_trade_key(now_dt)
-
-    def _stall_push(self, key, info):
+    # ---- 2h 停滞提醒：仅沪银按累计交易秒滚动序列，满 2h 未创新高/新低弹窗一次 ----
+    def _stall_push(self, info):
         try:
             if not info.get("_fresh", True):
                 return
             p = safe_float(info.get("price", 0), 0.0)
             if p <= 0:
                 return
-            open_label = "沪银" if key == "AG" else "伦敦银现"
             # 休市/午休：不采样、断开连续计时，不累加交易秒
-            if not self._quote_market_open(open_label):
-                self._stall_last_open_ts[key] = None
+            if not self._quote_market_open("沪银"):
+                self._stall_last_open_ts["AG"] = None
                 return
             now_dt = now_cn()
             now_ts = time.time()
-            tkey = self._stall_trade_key_for(key, now_dt)
+            tkey = _ag_trade_key(now_dt)
             # 跨交易日：清零序列、已提醒方向与累计交易秒
-            if self._stall_trade_key[key] != tkey:
-                self._stall_series[key] = []
-                self._stall_alerted[key] = set()
-                self._stall_acc[key] = 0.0
-                self._stall_trade_key[key] = tkey
+            if self._stall_trade_key["AG"] != tkey:
+                self._stall_series["AG"] = []
+                self._stall_alerted["AG"] = set()
+                self._stall_acc["AG"] = 0.0
+                self._stall_trade_key["AG"] = tkey
             # 仅连续开市内累加交易秒；休市后重开不跨段补墙钟时长
-            last = self._stall_last_open_ts[key]
+            last = self._stall_last_open_ts["AG"]
             if last is not None and now_ts - last <= 60:
-                self._stall_acc[key] += now_ts - last
-            self._stall_last_open_ts[key] = now_ts
-            acc = self._stall_acc[key]
-            arr = self._stall_series.setdefault(key, [])
+                self._stall_acc["AG"] += now_ts - last
+            self._stall_last_open_ts["AG"] = now_ts
+            acc = self._stall_acc["AG"]
+            arr = self._stall_series.setdefault("AG", [])
             arr.append((acc, p))
             cut = acc - _STALL_WINDOW_SEC - _STALL_KEEP_MARGIN_SEC
             while arr and arr[0][0] < cut:
@@ -5484,68 +5478,57 @@ class ClockWindow(QWidget):
             pass
 
     @staticmethod
-    def _stall_fmt(key, p):
-        return ("%.3f" % p) if key == "XAG" else ("%.0f" % p)
+    def _stall_fmt(p):
+        return "%.0f" % p
 
     def _check_stall_alerts(self, now):
         try:
-            targets = [
-                ("AG", "沪银(" + str(self.ag_contract) + ")", self.silver_data, "沪银"),
-                ("XAG", "伦敦银现", self.xag_data, "伦敦银"),
-            ]
-            msgs = []
-            fired = set()
-            dual = False
-            for key, label, data, open_label in targets:
-                if not self._quote_market_open(open_label):
-                    continue
-                arr = self._stall_series.get(key, [])
-                acc = self._stall_acc.get(key, 0.0)
-                st = _stall_status(arr, acc)
-                if not st["enough"]:
-                    continue
-                cur = safe_float(data.get("price", 0), 0.0)
-                alerted = self._stall_alerted.setdefault(key, set())
-                if st["high_price"] is not None and cur > st["high_price"]:
-                    alerted.discard("high")
-                if st["low_price"] is not None and cur < st["low_price"]:
-                    alerted.discard("low")
-                fire_high = st["high_stale"] and "high" not in alerted
-                fire_low = st["low_stale"] and "low" not in alerted
-                if not fire_high and not fire_low:
-                    continue
-                px = self._stall_fmt(key, cur)
-                if fire_high and fire_low:
-                    alerted.add("high")
-                    alerted.add("low")
-                    fired.add("high")
-                    fired.add("low")
-                    dual = True
-                    lp = self._stall_fmt(key, st["low_price"])
-                    hp = self._stall_fmt(key, st["high_price"])
-                    box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
-                    msgs.append("%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
-                        label, lp, hp, px, box))
-                elif fire_low:
-                    alerted.add("low")
-                    fired.add("low")
-                    lp = self._stall_fmt(key, st["low_price"])
-                    pct = ("%.2f%%" % st["low_pct"]) if st["low_pct"] is not None else "--"
-                    tag = st["low_tag"] or "反弹后停滞"
-                    msgs.append("%s 2小时未创新低，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
-                        label, px, lp, tag, pct))
-                else:
-                    alerted.add("high")
-                    fired.add("high")
-                    hp = self._stall_fmt(key, st["high_price"])
-                    pct = ("%.2f%%" % st["high_pct"]) if st["high_pct"] is not None else "--"
-                    tag = st["high_tag"] or "回撤后停滞"
-                    msgs.append("%s 2小时未创新高，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
-                        label, px, hp, tag, pct))
-            if msgs:
-                title = _stall_alert_title(dual, fired)
-                play_remind_sound()
-                SilentTipDialog(title, "\n".join(msgs)).exec_()
+            if not self._quote_market_open("沪银"):
+                return
+            arr = self._stall_series.get("AG", [])
+            acc = self._stall_acc.get("AG", 0.0)
+            st = _stall_status(arr, acc)
+            if not st["enough"]:
+                return
+            cur = safe_float(self.silver_data.get("price", 0), 0.0)
+            alerted = self._stall_alerted.setdefault("AG", set())
+            if st["high_price"] is not None and cur > st["high_price"]:
+                alerted.discard("high")
+            if st["low_price"] is not None and cur < st["low_price"]:
+                alerted.discard("low")
+            fire_high = st["high_stale"] and "high" not in alerted
+            fire_low = st["low_stale"] and "low" not in alerted
+            if not fire_high and not fire_low:
+                return
+            px = self._stall_fmt(cur)
+            label = "沪银(" + str(self.ag_contract) + ")"
+            if fire_high and fire_low:
+                alerted.add("high")
+                alerted.add("low")
+                lp = self._stall_fmt(st["low_price"])
+                hp = self._stall_fmt(st["high_price"])
+                box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
+                msg = "%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
+                    label, lp, hp, px, box)
+                title = "双停滞·箱体压缩"
+            elif fire_low:
+                alerted.add("low")
+                lp = self._stall_fmt(st["low_price"])
+                pct = ("%.2f%%" % st["low_pct"]) if st["low_pct"] is not None else "--"
+                tag = st["low_tag"] or "反弹后停滞"
+                msg = "%s 2小时未创新低，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
+                    label, px, lp, tag, pct)
+                title = "做多提示"
+            else:
+                alerted.add("high")
+                hp = self._stall_fmt(st["high_price"])
+                pct = ("%.2f%%" % st["high_pct"]) if st["high_pct"] is not None else "--"
+                tag = st["high_tag"] or "回撤后停滞"
+                msg = "%s 2小时未创新高，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
+                    label, px, hp, tag, pct)
+                title = "做空提示"
+            play_remind_sound()
+            SilentTipDialog(title, msg).exec_()
         except Exception:
             pass
 
@@ -5553,12 +5536,11 @@ class ClockWindow(QWidget):
         """持久化停滞序列/已提醒方向/累计交易秒到 APPDATA\\rili\\stall_series.json（原子写）。"""
         try:
             payload = {}
-            for key in ("AG", "XAG"):
-                payload[key] = _stall_serialize(
-                    self._stall_series.get(key, []),
-                    self._stall_alerted.get(key, set()),
-                    self._stall_acc.get(key, 0.0),
-                    self._stall_trade_key.get(key, ""))
+            payload["AG"] = _stall_serialize(
+                self._stall_series.get("AG", []),
+                self._stall_alerted.get("AG", set()),
+                self._stall_acc.get("AG", 0.0),
+                self._stall_trade_key.get("AG", ""))
             path = os.path.join(CONFIG_DIR, "stall_series.json")
             tmp = path + ".tmp"
             with _cfg_lock:
@@ -5569,7 +5551,7 @@ class ClockWindow(QWidget):
             log_error(e, "stall_save")
 
     def _stall_load(self):
-        """启动恢复停滞序列；校验交易日一致才恢复，跨日/损坏丢弃。"""
+        """启动恢复停滞序列；校验交易日一致才恢复，跨日/损坏丢弃。旧文件里残留的其他品种忽略。"""
         try:
             path = os.path.join(CONFIG_DIR, "stall_series.json")
             if not os.path.exists(path):
@@ -5578,23 +5560,21 @@ class ClockWindow(QWidget):
                 payload = json.load(f)
             if not isinstance(payload, dict):
                 return
-            now_dt = now_cn()
-            for key in ("AG", "XAG"):
-                today = self._stall_trade_key_for(key, now_dt)
-                restored = _stall_restore(payload.get(key), today)
-                if restored is None:
-                    continue
-                self._stall_series[key] = restored["series"]
-                self._stall_alerted[key] = set(restored["alerted"])
-                self._stall_acc[key] = restored["acc"]
-                self._stall_trade_key[key] = restored["trade_key"]
-                self._stall_last_open_ts[key] = None
+            today = _ag_trade_key(now_cn())
+            restored = _stall_restore(payload.get("AG"), today)
+            if restored is None:
+                return
+            self._stall_series["AG"] = restored["series"]
+            self._stall_alerted["AG"] = set(restored["alerted"])
+            self._stall_acc["AG"] = restored["acc"]
+            self._stall_trade_key["AG"] = restored["trade_key"]
+            self._stall_last_open_ts["AG"] = None
         except Exception:
             pass
 
     def on_silver_data_updated(self, info):
         self.silver_data.update(info)
-        self._stall_push("AG", info)
+        self._stall_push(info)
         self.ag_live = True
         contract = info.get("contract", "")
         if contract and len(contract) >= 4:
@@ -5650,7 +5630,6 @@ class ClockWindow(QWidget):
 
     def on_xag_data_updated(self, info):
         self.xag_data.update(info)
-        self._stall_push("XAG", info)
         self.xag_live = True
         self.update_silver_board_ui()
 
