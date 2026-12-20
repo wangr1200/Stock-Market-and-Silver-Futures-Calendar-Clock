@@ -300,7 +300,7 @@ _gvol = [(0, 100000), (5400, 190000), (7200, 200000)]  # 前90m增9万,近30m增
 _g = L.stall_grade(_gs, _gst, "short", vol_series=_gvol)
 check("强做空等级A", _g["grade"] == "A" and _g["score"] >= 3)
 check("强做空含结构LH", "结构LH" in _g["reasons"])
-check("强做空量能萎缩", "量能萎缩" in _g["reasons"] and _g["vol_ratio"] is not None and _g["vol_ratio"] < 0.7)
+check("强做空缩量顺向", "缩量顺向" in _g["reasons"] and _g["vol_ratio"] is not None and _g["vol_ratio"] < 0.7)
 # 弱做多：区间窄 + 重心逆向(下移) + 贴极值 => C
 _ws = [(0, 10010), (1800, 10005), (3600, 10002), (5400, 10000), (7200, 10003)]
 _wst = {"high_price": 10010, "low_price": 10000, "high_pct": 0.07, "low_pct": 0.03}
@@ -323,8 +323,8 @@ check("旧payload无vol恢复", _old is not None and _old["vol"] == [])
 # 方向不对称 + 新门槛：做多 A>=4；做空 A>=5 且结构+重心同时配合，B>=3
 _asym_st = {"high_price": 10500, "low_price": 10474, "high_pct": 0.57, "low_pct": 0.1}
 _asym_short = L.stall_grade(_gs, _asym_st, "short")
-check("做空结构重心配合达5分A", _asym_short["score"] >= 5 and _asym_short["grade"] == "A"
-      and "结构LH" in _asym_short["reasons"] and "重心下移" in _asym_short["reasons"])
+check("做空结构重心配合但分不足A", "结构LH" in _asym_short["reasons"]
+      and "重心下移" in _asym_short["reasons"] and _asym_short["grade"] == "B")
 _ls = [(0, 10000), (600, 10020), (1800, 10040), (3600, 10060), (5400, 10080), (7200, 10060)]
 _lst = {"high_price": 10080, "low_price": 10000, "high_pct": 0.2, "low_pct": 0.6}
 _asym_long = L.stall_grade(_ls, _lst, "long")
@@ -437,6 +437,59 @@ _txt_low = L.stall_review_text({"B": {"n": 1, "n1": 0, "win1": 0, "winrate1": No
                                       "n4": 0, "win4": 0, "winrate4": None, "avg4": None},
                                 "total": {"n": 1}})
 check("复盘样本不足标注", "样本不足" in _txt_low)
+
+# ---- 阈值自适应波动：因子按振幅缩放并钳制上下限 ----
+_hi = [(0, 10000), (1800, 10200), (3600, 10000), (5400, 10200), (7200, 10000)]
+_lo = [(0, 10000), (1800, 10001), (3600, 10000), (5400, 10001), (7200, 10000)]
+check("高波动因子放大", L.stall_adaptive_factor(_hi) > 1)
+check("低波动因子触下限", L.stall_adaptive_factor(_lo) == L.STALL_ADAPT_FACTOR_MIN)
+check("样本不足因子回退1", L.stall_adaptive_factor([(0, 10000)]) == 1.0)
+
+# ---- 整数关口与最近关键位 ----
+check("关口向上取整", L.stall_round_level(10380) == 10400)
+check("关口向下取整", L.stall_round_level(10320) == 10300)
+check("关口非法返回None", L.stall_round_level(0) is None)
+_lv = [(10400, "整数关口10400"), (10300, "整数关口10300")]
+check("贴近关口命中标签", L.stall_nearest_level(10405, _lv)["label"] == "整数关口10400")
+check("远离关键位返回None", L.stall_nearest_level(10900, _lv) is None)
+
+# ---- 弹窗理由精简：最多4条，结构/重心优先 ----
+_rs = ["结构LH", "回撤适中", "区间宽度够", "外盘同向", "重心下移", "关键位附近"]
+_rd = L.stall_trim_reasons(_rs)
+check("理由最多4条", len(_rd) == 4)
+check("结构重心排前", _rd[0] == "结构LH" and _rd[1] == "重心下移")
+
+# ---- 结局打标：兑现/失效/未定，跨日与旧记录不打标 ----
+_rec_long = {"trade_key": "k1", "acc": 1000, "direction": "long",
+              "price": 10000, "high": 10080, "low": 10000}
+check("做多兑现", L.stall_resolve_tag(_rec_long, 10040, 4000, "k1") == "兑现")
+check("做多失效", L.stall_resolve_tag(_rec_long, 9980, 4000, "k1") == "失效")
+check("做多未定", L.stall_resolve_tag(_rec_long, 10010, 2000, "k1") == "未定")
+_rec_short = {"trade_key": "k1", "acc": 1000, "direction": "short",
+              "price": 10000, "high": 10020, "low": 9960}
+check("做空兑现", L.stall_resolve_tag(_rec_short, 9960, 4000, "k1") == "兑现")
+check("做空失效", L.stall_resolve_tag(_rec_short, 10030, 4000, "k1") == "失效")
+check("打标跨日None", L.stall_resolve_tag(_rec_long, 10040, 4000, "k2") is None)
+check("打标旧记录None", L.stall_resolve_tag({"direction": "long", "price": 10000}, 10040, 4000, "k1") is None)
+check("兑现后破极值不翻失效", L.stall_resolve_tag(_rec_long, 9980, 4000, "k1", prev_tag="兑现") == "兑现")
+check("失效后顺向不翻兑现", L.stall_resolve_tag(_rec_short, 9960, 4000, "k1", prev_tag="失效") == "失效")
+
+# ---- 复盘兑现率统计与文本 ----
+_rev_tag = L.stall_review_summary([
+    {"grade": "A", "outcome_tag": "兑现"},
+    {"grade": "A", "outcome_tag": "失效"},
+    {"grade": "A", "outcome_tag": "未定"},
+])
+check("兑现率统计", _rev_tag["A"]["tag_win"] == 1 and _rev_tag["A"]["tag_lose"] == 1
+      and abs(_rev_tag["A"]["tag_rate"] - 0.5) < 1e-9)
+check("文本含兑现率", "兑现率50%" in L.stall_review_text(_rev_tag))
+
+# ---- 量价联动：缩量逆向不加分；放量逆向扣分 ----
+_grav_vol = [(0, 100000), (5400, 120000), (7200, 130000)]  # ratio≈1.5 放大
+_grav_volg = L.stall_grade(_grav, _grav_st, "short", vol_series=_gvol)
+check("缩量逆向不加分", "缩量逆向" in _grav_volg["reasons"] and "缩量顺向" not in _grav_volg["reasons"])
+_exp_g = L.stall_grade(_grav, _grav_st, "short", vol_series=_grav_vol)
+check("放量逆向扣分", "放量逆向" in _exp_g["reasons"] and _exp_g["score"] < _gravg["score"])
 
 
 print()

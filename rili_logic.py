@@ -442,6 +442,13 @@ STALL_GRADE_KEY_LEVEL_NEAR_PCT = 0.15  # 极值距关键位(昨结等)在此内�
 STALL_GRADE_EXT_DEADBAND_PCT = 0.05    # 外盘涨跌幅死区，小于此视为平
 STALL_BREAKOUT_BUFFER_PCT = 0.05       # 箱体突破缓冲，破沿超过此才算突破
 STALL_LOG_CAP = 500                    # 触发记录最多保留条数
+# 阈值自适应波动：因子=近2h实现波动/基准，上下限钳制，固定值作兜底
+STALL_ADAPT_BASE_PCT = 0.35
+STALL_ADAPT_FACTOR_MIN = 0.6
+STALL_ADAPT_FACTOR_MAX = 1.6
+STALL_TARGET_PCT = 0.3                 # 兑现：顺向走出 0.3%
+STALL_REASON_MAX = 4                   # 弹窗理由最多显示条数
+STALL_LEVEL_STEP = 100                 # 沪银整数关口档位(元)
 STALL_VOL_HOLD_SEC = 600               # 累计量连续不变满 10 分钟交易秒视为占位/无数据
 
 
@@ -634,6 +641,11 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
                 "range_pct": range_pct, "vol_ratio": None, "missing": []}
     t0, t1 = pts[0][0], pts[-1][0]
     span = max(t1 - t0, 1.0)
+    # 阈值按近2h实现波动自适应缩放，固定值经因子缩放后仍受上下限钳制
+    factor = stall_adaptive_factor(pts)
+    range_wide = STALL_GRADE_RANGE_WIDE_PCT * factor
+    range_narrow = STALL_GRADE_RANGE_NARROW_PCT * factor
+    retrace_max = STALL_GRADE_RETRACE_MAX_PCT * factor
 
     def _median(xs):
         xs = sorted(xs)
@@ -670,6 +682,7 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
             else:
                 reasons.append("结构未配合")
     # 趋势重心：首尾三分之一中位数漂移，独立于结构形态；顺向/逆向对称 ±2
+    gravity_dir = 0  # 1 顺向 / -1 逆向 / 0 中性
     head = [pr for t, pr in pts if t <= t0 + span / 3.0]
     tail = [pr for t, pr in pts if t >= t0 + span * 2.0 / 3.0]
     if head and tail:
@@ -677,29 +690,30 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
         drift = mt - mh
         if drift != 0:
             favorable = drift < 0 if direction == "short" else drift > 0
+            gravity_dir = 1 if favorable else -1
             if favorable:
                 score += STALL_WEIGHT_GRAVITY; gravity_ok = True
                 reasons.append("重心下移" if direction == "short" else "重心上移")
             else:
                 score -= STALL_WEIGHT_GRAVITY
                 reasons.append("重心逆向")
-    # 位置：回撤/反弹幅度
+    # 位置：回撤/反弹幅度（上限随波动自适应）
     pct = (st or {}).get("high_pct" if direction == "short" else "low_pct")
     if pct is not None:
-        if STALL_NEAR_PCT <= pct <= STALL_GRADE_RETRACE_MAX_PCT:
+        if STALL_NEAR_PCT <= pct <= retrace_max:
             score += 1
             reasons.append("回撤适中" if direction == "short" else "反弹适中")
         elif pct < STALL_NEAR_PCT:
             reasons.append("贴极值横盘")
         else:
             reasons.append("已走远,盈亏比压缩")
-    # 区间宽度（波动背景）
+    # 区间宽度（波动背景，阈值随自适应因子缩放）
     if range_pct is not None:
-        if range_pct >= STALL_GRADE_RANGE_WIDE_PCT:
+        if range_pct >= range_wide:
             score += 1; reasons.append("区间宽度够")
-        elif range_pct < STALL_GRADE_RANGE_NARROW_PCT:
+        elif range_pct < range_narrow:
             score -= 1; reasons.append("区间过窄,噪音")
-    # 量能：停滞期萎缩为佳；缺数据项剔除出评分，不与中性项同分
+    # 量价联动：萎缩+重心顺向加分；萎缩+逆向不加分；放大+逆向扣分；放大顺向中性
     vol_ratio = _stall_vol_ratio(vol_series) if vol_series else None
     if not vol_series:
         missing.append("量能")
@@ -707,19 +721,28 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
         missing.append("量能")
         reasons.append("量能无数据")
     elif vol_ratio < STALL_GRADE_VOL_CONTRACT:
-        score += 1; reasons.append("量能萎缩")
+        if gravity_dir == 1:
+            score += 1; reasons.append("缩量顺向")
+        elif gravity_dir == -1:
+            reasons.append("缩量逆向")
+        else:
+            reasons.append("量能萎缩")
     elif vol_ratio > STALL_GRADE_VOL_EXPAND:
-        score -= 1; reasons.append("量能放大")
-    # 关键位：极值贴近昨结等关键价位，停滞含金量更高
+        if gravity_dir == -1:
+            score -= 1; reasons.append("放量逆向")
+        else:
+            reasons.append("放量顺向")
+    # 关键位：极值贴近昨结/当日高低/整数关口等，写明具体是哪个
     ext_price = low if direction == "long" else high
-    levels = [safe_float(x, 0.0) for x in (key_levels or [])]
-    levels = [x for x in levels if x > 0]
-    if not levels:
+    has_levels = bool(key_levels)
+    if not has_levels:
         missing.append("关键位")
     elif ext_price > 0:
-        nearest = min(abs(ext_price - x) / x * 100.0 for x in levels)
-        if nearest <= STALL_GRADE_KEY_LEVEL_NEAR_PCT:
-            score += 1; reasons.append("关键位附近")
+        near = stall_nearest_level(ext_price, key_levels)
+        if near:
+            tag = near["label"]
+            score += 1
+            reasons.append("关键位附近(%s)" % tag if tag else "关键位附近")
     # 外盘共振：伦敦金同向加分、逆向扣分；0 为持平/无数据，按中性不加减
     if ext_trend:
         aligned = (ext_trend > 0) == (direction == "long")
@@ -743,6 +766,7 @@ def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_tre
     if missing:
         reasons.append("数据不全(%s),等级仅供参考" % "、".join(missing))
     return {"grade": grade, "score": score, "reasons": reasons,
+            "reasons_display": stall_trim_reasons(reasons),
             "range_pct": range_pct, "vol_ratio": vol_ratio, "missing": missing}
 
 
@@ -856,6 +880,105 @@ def stall_outcome(rec, later_price):
     return -pct if rec.get("direction") == "short" else pct
 
 
+def stall_adaptive_factor(series, base_pct=STALL_ADAPT_BASE_PCT):
+    """近2h实现波动(振幅%) -> 阈值缩放因子，钳制 [MIN,MAX]；样本不足回退 1.0。"""
+    pts = []
+    for row in series or []:
+        try:
+            p = float(row[1])
+        except Exception:
+            continue
+        if p > 0:
+            pts.append(p)
+    if len(pts) < 3:
+        return 1.0
+    hi, lo = max(pts), min(pts)
+    if lo <= 0:
+        return 1.0
+    amp = (hi - lo) / lo * 100.0
+    if amp <= 0:
+        return STALL_ADAPT_FACTOR_MIN
+    factor = amp / base_pct
+    return min(STALL_ADAPT_FACTOR_MAX, max(STALL_ADAPT_FACTOR_MIN, factor))
+
+
+def stall_round_level(price, step=STALL_LEVEL_STEP):
+    """最近整数关口（沪银每 step 元一档）；非法返回 None。"""
+    p = safe_float(price, 0.0)
+    if p <= 0:
+        return None
+    return round(p / step) * step
+
+
+def stall_nearest_level(ext_price, levels, near_pct=STALL_GRADE_KEY_LEVEL_NEAR_PCT):
+    """极值在任一关键位 near_pct 内，返回 {label, price, pct}；否则 None。
+
+    levels 元素为 (价位, 标签) 或裸价位；裸价位标签留空。
+    """
+    ext = safe_float(ext_price, 0.0)
+    if ext <= 0:
+        return None
+    best, best_lv, best_pct = None, 0.0, None
+    for item in levels or []:
+        if isinstance(item, (tuple, list)):
+            lv, label = safe_float(item[0], 0.0), str(item[1] or "")
+        else:
+            lv, label = safe_float(item, 0.0), ""
+        if lv <= 0:
+            continue
+        d = abs(ext - lv) / lv * 100.0
+        if best_pct is None or d < best_pct:
+            best, best_lv, best_pct = label, lv, d
+    if best is not None and best_pct <= near_pct:
+        return {"label": best, "price": best_lv, "pct": best_pct}
+    return None
+
+
+def stall_trim_reasons(reasons, limit=STALL_REASON_MAX):
+    """弹窗理由精简：结构/重心优先，其余按原序补齐，最多 limit 条。"""
+    rs = list(reasons or [])
+    if len(rs) <= limit:
+        return rs
+    pri = [r for r in rs if ("结构" in r or "重心" in r)]
+    rest = [r for r in rs if r not in pri]
+    return (pri + rest)[:limit]
+
+
+def stall_resolve_tag(rec, later_price, now_acc, today_key,
+                      target_pct=STALL_TARGET_PCT,
+                      buffer_pct=STALL_BREAKOUT_BUFFER_PCT, prev_tag=None):
+    """结局打标：4h 交易秒内先破极值=失效，先顺向走出 target_pct=兑现，否则未定。
+
+    跨交易日/旧记录(无 acc)返回 None；方向仅 long/short 参与打标。
+    prev_tag 已为 兑现/失效 时先到先得，直接锁定结案，互不翻转。
+    """
+    if prev_tag in ("兑现", "失效"):
+        return prev_tag
+    if not isinstance(rec, dict):
+        return None
+    rk = str(rec.get("trade_key") or "")
+    if rk and rk != str(today_key or ""):
+        return None
+    if "acc" not in rec or rec.get("acc") is None:
+        return None
+    later = safe_float(later_price, 0.0)
+    base = safe_float(rec.get("price"), 0.0)
+    high = safe_float(rec.get("high"), 0.0)
+    low = safe_float(rec.get("low"), 0.0)
+    direction = rec.get("direction")
+    if later <= 0 or base <= 0 or direction not in ("long", "short"):
+        return None
+    if direction == "long" and low > 0 and later < low * (1 - buffer_pct / 100.0):
+        return "失效"
+    if direction == "short" and high > 0 and later > high * (1 + buffer_pct / 100.0):
+        return "失效"
+    if direction == "long" and later >= base * (1 + target_pct / 100.0):
+        return "兑现"
+    if direction == "short" and later <= base * (1 - target_pct / 100.0):
+        return "兑现"
+    return "未定"
+
+
 def stall_review_summary(records):
     """按信号等级 A/B/C 分组复盘：条数、1h/4h 已出结果数、胜率、平均收益。
 
@@ -865,9 +988,11 @@ def stall_review_summary(records):
     """
     def _bucket():
         return {"n": 0, "n1": 0, "win1": 0, "sum1": 0.0,
-                "n4": 0, "win4": 0, "sum4": 0.0}
+                "n4": 0, "win4": 0, "sum4": 0.0,
+                "tag_win": 0, "tag_lose": 0}
 
     def _stats(b):
+        resolved = b["tag_win"] + b["tag_lose"]
         return {
             "n": b["n"],
             "n1": b["n1"], "win1": b["win1"],
@@ -876,6 +1001,9 @@ def stall_review_summary(records):
             "n4": b["n4"], "win4": b["win4"],
             "winrate4": (b["win4"] / b["n4"]) if b["n4"] else None,
             "avg4": (b["sum4"] / b["n4"]) if b["n4"] else None,
+            "tag_win": b["tag_win"], "tag_lose": b["tag_lose"],
+            "tag_resolved": resolved,
+            "tag_rate": (b["tag_win"] / resolved) if resolved else None,
         }
 
     groups, tot = {}, _bucket()
@@ -886,6 +1014,11 @@ def stall_review_summary(records):
         g = groups.setdefault(grade, _bucket())
         g["n"] += 1
         tot["n"] += 1
+        tag = str(rec.get("outcome_tag") or "").strip()
+        if tag == "兑现":
+            g["tag_win"] += 1; tot["tag_win"] += 1
+        elif tag == "失效":
+            g["tag_lose"] += 1; tot["tag_lose"] += 1
         for key, nk, wk, sk in (("outcome_1h", "n1", "win1", "sum1"),
                                 ("outcome_4h", "n4", "win4", "sum4")):
             v = rec.get(key)
@@ -933,6 +1066,10 @@ def _fmt_winrate(w):
     return "样本不足" if w is None else ("胜率%d%%" % round(w * 100))
 
 
+def _fmt_tagrate(w):
+    return "样本不足" if w is None else ("兑现率%d%%" % round(w * 100))
+
+
 def stall_review_text(summary):
     """把 stall_review_summary 结果格式化为说人话的复盘文本（每行一个等级）。"""
     if not isinstance(summary, dict):
@@ -949,7 +1086,8 @@ def stall_review_text(summary):
         if not s.get("n"):
             continue
         lines.append(
-            "%s级 %d次，1小时%s 平均%s，4小时%s 平均%s" % (
+            "%s级 %d次，1小时%s 平均%s，4小时%s 平均%s，%s" % (
                 g, s["n"], _fmt_winrate(s["winrate1"]), _fmt_pct(s["avg1"]),
-                _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"])))
+                _fmt_winrate(s["winrate4"]), _fmt_pct(s["avg4"]),
+                _fmt_tagrate(s.get("tag_rate"))))
     return "\n".join(lines) if lines else "暂无复盘样本"

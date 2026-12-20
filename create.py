@@ -60,6 +60,7 @@ try:
         stall_review_summary as _stall_review_summary,
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
         stall_vol_placeholder as _stall_vol_placeholder,
+        stall_round_level as _stall_round_level, stall_resolve_tag as _stall_resolve_tag,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -91,6 +92,7 @@ except Exception:
         stall_review_summary as _stall_review_summary,
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
         stall_vol_placeholder as _stall_vol_placeholder,
+        stall_round_level as _stall_round_level, stall_resolve_tag as _stall_resolve_tag,
     )
 
 def play_remind_sound():
@@ -5527,12 +5529,26 @@ class ClockWindow(QWidget):
         return "%.0f" % p
 
     def _stall_key_levels(self):
-        """关键位：昨结（现价-涨跌推导）。silver_data 无昨高/昨低字段，只有当日高低。"""
+        """关键位：昨结、当日高、当日低、最近整数关口（沪银每100元一档）。"""
         try:
             price = safe_float(self.silver_data.get("price"), 0.0)
+            if price <= 0:
+                return []
             change = safe_float(str(self.silver_data.get("change", "")).replace("+", ""), 0.0)
-            prev_settle = price - change
-            return [prev_settle] if price > 0 and prev_settle > 0 else []
+            levels = []
+            prev = price - change
+            if prev > 0:
+                levels.append((prev, "昨结"))
+            hi = safe_float(self.silver_data.get("high"), 0.0)
+            lo = safe_float(self.silver_data.get("low"), 0.0)
+            if hi > 0:
+                levels.append((hi, "当日高"))
+            if lo > 0:
+                levels.append((lo, "当日低"))
+            gl = _stall_round_level(price)
+            if gl is not None:
+                levels.append((gl, "整数关口%d" % gl))
+            return levels
         except Exception:
             return []
 
@@ -5553,10 +5569,11 @@ class ClockWindow(QWidget):
     def _stall_grade_suffix(self, arr, st, direction):
         """信号分级后缀：只评质量，不改变方向、不抑制弹窗。返回 (后缀, 分级dict)。"""
         try:
-            g = _stall_grade(arr, st, direction, vol_series=self._stall_vol,
+            g = _stall_grade(arr, st, direction, vol_series=list(self._stall_vol),
                              key_levels=self._stall_key_levels(),
                              ext_trend=self._stall_ext_trend())
-            return "｜信号等级 %s（%s）" % (g["grade"], "、".join(g["reasons"])), g
+            disp = g.get("reasons_display") or g.get("reasons") or []
+            return "｜信号等级 %s（%s）" % (g["grade"], "、".join(disp)), g
         except Exception:
             return "", {}
 
@@ -5576,7 +5593,8 @@ class ClockWindow(QWidget):
                    "direction": direction, "grade": grade, "score": score,
                    "reasons": list(reasons or []), "price": price,
                    "high": high, "low": low,
-                   "outcome_1h": None, "outcome_4h": None, "review_note": ""}
+                   "outcome_1h": None, "outcome_4h": None, "outcome_tag": None,
+                   "review_note": ""}
             records = _stall_log_append(records, rec)
             tmp = path + ".tmp"
             with _cfg_lock:
@@ -5619,6 +5637,13 @@ class ClockWindow(QWidget):
                     rec["outcome_1h"] = _stall_outcome(rec, cur); changed = True
                 if rec.get("outcome_4h") is None and diff >= 14400:
                     rec["outcome_4h"] = _stall_outcome(rec, cur); changed = True
+                # 结局打标：先到先得，兑现/失效一旦结案即锁定，互不翻转
+                if rec.get("outcome_tag") not in ("兑现", "失效"):
+                    tag = _stall_resolve_tag(rec, cur, now_acc, today_key,
+                                             prev_tag=rec.get("outcome_tag"))
+                    if tag is not None:
+                        rec["outcome_tag"] = tag
+                        changed = True
             if changed:
                 tmp = path + ".tmp"
                 with _cfg_lock:
@@ -5668,7 +5693,7 @@ class ClockWindow(QWidget):
                             self._stall_fmt(box["low"]), self._stall_fmt(box["high"]),
                             self._stall_fmt(cur0))).exec_()
                         return
-            arr = self._stall_series.get("AG", [])
+            arr = list(self._stall_series.get("AG", []))
             acc = self._stall_acc.get("AG", 0.0)
             cur = safe_float(self.silver_data.get("price", 0), 0.0)
             st = _stall_status(arr, acc, current_price=cur)
