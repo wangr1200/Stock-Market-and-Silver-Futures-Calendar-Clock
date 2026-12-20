@@ -198,6 +198,21 @@ check("周末折叠快照格", L.snapshot_grid_visible(5) is False
 check("工作日展示快照格", L.snapshot_grid_visible(2) is True)
 check("节假日折叠快照格", L.snapshot_grid_visible(2, is_holiday=True) is False)
 
+print("== 2h 停滞 ==")
+_N = 1_000_000
+_W = L.STALL_WINDOW_SEC
+check("采样不足2h不判", L.stall_status([(_N - 1000, 10400), (_N, 10450)], _N)["enough"] is False)
+_s = [(_N - _W, 10500), (_N - 3600, 10400), (_N, 10300)]
+_r = L.stall_status(_s, _N)
+check("满2h未创新高", _r["high_stale"] is True and _r["low_stale"] is False)
+_s2 = [(_N - _W, 10200), (_N - 3600, 10350), (_N, 10500)]
+_r2 = L.stall_status(_s2, _N)
+check("满2h未创新低", _r2["low_stale"] is True and _r2["high_stale"] is False)
+_s3 = [(_N - _W, 10300), (_N - 100, 10500), (_N, 10490)]
+check("刚创新高不算停滞", L.stall_status(_s3, _N)["high_stale"] is False)
+_s4 = [(_N - _W, 10500), (_N, 10560)]
+check("现价突破高点不算未新高", L.stall_status(_s4, _N)["high_stale"] is False)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))

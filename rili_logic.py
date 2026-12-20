@@ -412,3 +412,42 @@ FRESHNESS_LABEL = {
     'closed': '休市定格',
     'unknown': '未取到',
 }
+
+# ---------------------------------------------------------------- 停滞（2h 未创新高/新低）
+STALL_WINDOW_SEC = 2 * 3600
+
+
+def stall_window_filter(series, now, window=STALL_WINDOW_SEC):
+    """保留 [now-window, now] 内的 (ts, price) 序列，价格须有效(>0)，按时间升序。"""
+    if not series:
+        return []
+    cut = now - window
+    return [(float(t), float(p)) for t, p in series if t >= cut and safe_float(p, 0.0) > 0]
+
+
+def stall_status(series, now, window=STALL_WINDOW_SEC):
+    """判定窗口内是否已满 window 未创新高 / 未创新低。
+
+    返回 dict：
+      enough      序列覆盖时长是否已满 window（不足不判，避免开机采样不足误报）
+      high_price/high_ts, low_price/low_ts  窗口内最高/最低点及其时间
+      high_stale  窗口高点出现满 window 未被突破，且现价未再破高
+      low_stale   窗口低点出现满 window 未被突破，且现价未再破低
+    """
+    pts = stall_window_filter(series, now, window)
+    res = {"enough": False, "high_price": None, "high_ts": None,
+           "low_price": None, "low_ts": None,
+           "high_stale": False, "low_stale": False}
+    if len(pts) < 2:
+        return res
+    res["enough"] = (now - pts[0][0]) >= window
+    if not res["enough"]:
+        return res
+    high = max(pts, key=lambda x: x[1])
+    low = min(pts, key=lambda x: x[1])
+    res["high_price"], res["high_ts"] = high[1], high[0]
+    res["low_price"], res["low_ts"] = low[1], low[0]
+    cur = pts[-1][1]
+    res["high_stale"] = (now - high[0]) >= window and cur <= high[1]
+    res["low_stale"] = (now - low[0]) >= window and cur >= low[1]
+    return res

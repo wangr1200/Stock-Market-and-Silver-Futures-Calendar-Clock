@@ -49,9 +49,9 @@ try:
         next_holiday as _logic_next_holiday,
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
-        snapshot_grid_visible as _snapshot_grid_visible,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
+        stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,9 +72,9 @@ except Exception:
         next_holiday as _logic_next_holiday,
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
-        snapshot_grid_visible as _snapshot_grid_visible,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
+        stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
     )
 
 def play_remind_sound():
@@ -4056,7 +4056,11 @@ class ClockWindow(QWidget):
 
         self.ag_contract = DEFAULT_AG_CONTRACT
         self.au_contract = DEFAULT_AU_CONTRACT
-        
+
+        # 2h 停滞提醒：AG/XAG 各自滚动价格序列 [(ts, price)]，方向去重集合 high/low
+        self._stall_series = {"AG": [], "XAG": []}
+        self._stall_alerted = {"AG": set(), "XAG": set()}
+
         self.silver_data = {
             "contract": DEFAULT_AG_CONTRACT,
             "price": "--",
@@ -5427,8 +5431,64 @@ class ClockWindow(QWidget):
         # 佣金已作为资金表内一列，不再单独渲染；保留空转以兼容调用方
         return
 
+    # ---- 2h 停滞提醒：AG/XAG 滚动序列，满 2h 未创新高/新低弹窗一次 ----
+    def _stall_push(self, key, info):
+        try:
+            if not info.get("_fresh", True):
+                return
+            p = safe_float(info.get("price", 0), 0.0)
+            if p <= 0:
+                return
+            now = time.time()
+            arr = self._stall_series.setdefault(key, [])
+            arr.append((now, p))
+            cut = now - _STALL_WINDOW_SEC
+            while arr and arr[0][0] < cut:
+                arr.pop(0)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _stall_fmt(key, p):
+        return ("%.3f" % p) if key == "XAG" else ("%.0f" % p)
+
+    def _check_stall_alerts(self, now):
+        try:
+            targets = [
+                ("AG", "沪银(" + str(self.ag_contract) + ")", self.silver_data, "沪银"),
+                ("XAG", "伦敦银现", self.xag_data, "伦敦银"),
+            ]
+            msgs = []
+            for key, label, data, open_label in targets:
+                if not self._quote_market_open(open_label):
+                    continue
+                arr = self._stall_series.get(key, [])
+                st = _stall_status(arr, now)
+                if not st["enough"]:
+                    continue
+                cur = safe_float(data.get("price", 0), 0.0)
+                alerted = self._stall_alerted.setdefault(key, set())
+                if st["high_price"] is not None and cur > st["high_price"]:
+                    alerted.discard("high")
+                if st["low_price"] is not None and cur < st["low_price"]:
+                    alerted.discard("low")
+                if st["high_stale"] and "high" not in alerted:
+                    alerted.add("high")
+                    msgs.append("%s 已 2 小时未创新高，现价 %s，区间高点 %s" % (
+                        label, self._stall_fmt(key, cur), self._stall_fmt(key, st["high_price"])))
+                if st["low_stale"] and "low" not in alerted:
+                    alerted.add("low")
+                    msgs.append("%s 已 2 小时未创新低，现价 %s，区间低点 %s" % (
+                        label, self._stall_fmt(key, cur), self._stall_fmt(key, st["low_price"])))
+            if msgs:
+                play_remind_sound()
+                SilentTipDialog("2h 停滞提醒", "\n".join(msgs)).exec_()
+        except Exception:
+            pass
+
     def on_silver_data_updated(self, info):
         self.silver_data.update(info)
+        self._stall_push("AG", info)
         self.ag_live = True
         contract = info.get("contract", "")
         if contract and len(contract) >= 4:
@@ -5484,6 +5544,7 @@ class ClockWindow(QWidget):
 
     def on_xag_data_updated(self, info):
         self.xag_data.update(info)
+        self._stall_push("XAG", info)
         self.xag_live = True
         self.update_silver_board_ui()
 
@@ -5701,28 +5762,16 @@ class ClockWindow(QWidget):
         )
 
         _tbl = ('width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.25;"')
-        # 周末/节假日休市：五时点快照多为 --/定格价，整表折叠，窗口随之收紧
-        try:
-            _now_dt = now_cn()
-            _snap_visible = _snapshot_grid_visible(
-                _now_dt.weekday(), self._is_market_holiday(_now_dt.date(), "AG"))
-        except Exception:
-            _snap_visible = True
-        if _snap_visible:
-            html_text = (
-                f'<table {_tbl}>{main_rows}</table>'
-                f'<table {_tbl}>{snap_rows}</table>'
-            )
-        else:
-            html_text = f'<table {_tbl}>{main_rows}</table>'
+        # 五时点快照格始终展示（含周末/节假日休市定格价），不再按周末折叠
+        html_text = (
+            f'<table {_tbl}>{main_rows}</table>'
+            f'<table {_tbl}>{snap_rows}</table>'
+        )
         self.silver_board.setText(html_text)
         try:
             self.silver_board.setToolTip(self._freshness_tooltip())
         except Exception:
             pass
-        if getattr(self, "_snap_visible_prev", None) != _snap_visible:
-            self._snap_visible_prev = _snap_visible
-            QTimer.singleShot(0, self._macro_relayout)
 
     def on_symbol_clicked(self, link):
         if not link.startswith("quote:"):
@@ -6605,6 +6654,7 @@ class ClockWindow(QWidget):
         now = now_cn()
         self._update_screen_guard(now)
         self.check_local_reminder(now)
+        self._check_stall_alerts(time.time())
         if not getattr(self, "_refs_loaded", False):
             return
         self.update_xag_refs(now)
