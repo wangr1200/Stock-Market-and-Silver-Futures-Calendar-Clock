@@ -423,6 +423,22 @@ STALL_TOLERANCE_SEC = 60
 STALL_KEEP_MARGIN_SEC = 300
 # 贴高/贴低横盘阈值（%）：现价距区间高/低点小于该值视为横盘，否则记回撤/反弹
 STALL_NEAR_PCT = 0.1
+# 信号分级阈值（只评质量，不改变方向、不抑制弹窗）
+STALL_GRADE_RETRACE_MAX_PCT = 0.8   # 回撤/反弹超过此值视为已走远
+STALL_GRADE_RANGE_WIDE_PCT = 0.35   # 区间宽度够
+STALL_GRADE_RANGE_NARROW_PCT = 0.2  # 区间过窄，噪音
+STALL_GRADE_VOL_CONTRACT = 0.7      # 近30分钟量/分钟 < 前90分钟的0.7倍 = 萎缩
+STALL_GRADE_VOL_EXPAND = 1.3        # >1.3倍 = 放大
+# 方向不对称：白银下跌衰竭快、上涨常阴涨蓄势且有逼空风险，
+# 做多信号含金量高于做空；做空 A 级门槛更高且必须结构+重心同时配合
+STALL_GRADE_LONG_A_SCORE = 3
+STALL_GRADE_LONG_B_SCORE = 1
+STALL_GRADE_SHORT_A_SCORE = 4
+STALL_GRADE_SHORT_B_SCORE = 2
+STALL_GRADE_KEY_LEVEL_NEAR_PCT = 0.15  # 极值距关键位(昨结等)在此内加分
+STALL_GRADE_EXT_DEADBAND_PCT = 0.05    # 外盘涨跌幅死区，小于此视为平
+STALL_BREAKOUT_BUFFER_PCT = 0.05       # 箱体突破缓冲，破沿超过此才算突破
+STALL_LOG_CAP = 500                    # 触发记录最多保留条数
 
 
 def ag_trade_key(now_dt):
@@ -519,14 +535,169 @@ def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
     return res
 
 
-def stall_serialize(series, alerted, acc, trade_key):
-    """持久化序列/已提醒方向/累计交易秒/交易日 key 为可 JSON 化结构。"""
-    return {
+def _stall_vol_ratio(vol_series):
+    """累计成交量序列 [(trade_sec, cumvol)] -> 近30分钟 vs 前90分钟每分钟量比。
+
+    覆盖不足、增量为零（占位常量）或倒退均返回 None（无数据）。
+    """
+    pts = []
+    for row in vol_series or []:
+        try:
+            t, v = float(row[0]), float(row[1])
+        except Exception:
+            continue
+        if v > 0:
+            pts.append((t, v))
+    if len(pts) < 3:
+        return None
+    pts.sort(key=lambda x: x[0])
+    t_end, v_end = pts[-1]
+    t_recent, t_prior = t_end - 1800, t_end - 7200
+    if pts[0][0] > t_prior + 300:
+        return None
+
+    def cum_at(t):
+        val = None
+        for ts, v in pts:
+            if ts <= t:
+                val = v
+            else:
+                break
+        return val
+
+    v_recent, v_prior = cum_at(t_recent), cum_at(t_prior)
+    if v_recent is None or v_prior is None:
+        return None
+    d_recent, d_prior = v_end - v_recent, v_recent - v_prior
+    if d_recent < 0 or d_prior <= 0:
+        return None
+    return (d_recent / 30.0) / (d_prior / 90.0)
+
+
+def stall_grade(series, st, direction, vol_series=None, key_levels=None, ext_trend=0):
+    """停滞信号质量分级 A/B/C：只评质量，不改变方向、不抑制弹窗。
+
+    direction: 'long'（未创新低）/ 'short'（未创新高）。
+    评分：结构 LH/HL、重心移动、回撤/反弹幅度、区间宽度、量能变化各 ±1。
+    返回 {grade, score, reasons, range_pct, vol_ratio}。
+    """
+    pts = []
+    for row in series or []:
+        try:
+            t, price = float(row[0]), float(row[1])
+        except Exception:
+            continue
+        if price > 0:
+            pts.append((t, price))
+    pts.sort(key=lambda x: x[0])
+    reasons, score = [], 0
+    structure_ok = gravity_ok = False
+    high = safe_float((st or {}).get("high_price"), 0.0)
+    low = safe_float((st or {}).get("low_price"), 0.0)
+    range_pct = ((high - low) / low * 100.0) if high > low > 0 else None
+    if len(pts) < 2 or direction not in ("long", "short"):
+        return {"grade": "C", "score": 0, "reasons": ["数据不足"],
+                "range_pct": range_pct, "vol_ratio": None}
+    t0, t1 = pts[0][0], pts[-1][0]
+    span = max(t1 - t0, 1.0)
+    # 结构：后半段极值是否收敛（LH/HL）
+    mid = t0 + span / 2.0
+    first = [pr for t, pr in pts if t <= mid]
+    second = [pr for t, pr in pts if t > mid]
+    if first and second:
+        if direction == "short" and max(second) < max(first):
+            score += 1; structure_ok = True; reasons.append("结构LH")
+        elif direction == "long" and min(second) > min(first):
+            score += 1; structure_ok = True; reasons.append("结构HL")
+        else:
+            reasons.append("结构未配合")
+    # 趋势重心：首尾三分之一均价
+    head = [pr for t, pr in pts if t <= t0 + span / 3.0]
+    tail = [pr for t, pr in pts if t >= t0 + span * 2.0 / 3.0]
+    if head and tail:
+        drift = sum(tail) / len(tail) - sum(head) / len(head)
+        if drift != 0:
+            favorable = drift < 0 if direction == "short" else drift > 0
+            if favorable:
+                score += 1; gravity_ok = True
+                reasons.append("重心下移" if direction == "short" else "重心上移")
+            else:
+                score -= 1
+                reasons.append("重心逆向")
+    # 位置：回撤/反弹幅度
+    pct = (st or {}).get("high_pct" if direction == "short" else "low_pct")
+    if pct is not None:
+        if STALL_NEAR_PCT <= pct <= STALL_GRADE_RETRACE_MAX_PCT:
+            score += 1
+            reasons.append("回撤适中" if direction == "short" else "反弹适中")
+        elif pct < STALL_NEAR_PCT:
+            reasons.append("贴极值横盘")
+        else:
+            reasons.append("已走远,盈亏比压缩")
+    # 区间宽度（波动背景）
+    if range_pct is not None:
+        if range_pct >= STALL_GRADE_RANGE_WIDE_PCT:
+            score += 1; reasons.append("区间宽度够")
+        elif range_pct < STALL_GRADE_RANGE_NARROW_PCT:
+            score -= 1; reasons.append("区间过窄,噪音")
+    # 量能：停滞期萎缩为佳
+    vol_ratio = _stall_vol_ratio(vol_series) if vol_series is not None else None
+    if vol_series is not None:
+        if vol_ratio is None:
+            reasons.append("量能无数据")
+        elif vol_ratio < STALL_GRADE_VOL_CONTRACT:
+            score += 1; reasons.append("量能萎缩")
+        elif vol_ratio > STALL_GRADE_VOL_EXPAND:
+            score -= 1; reasons.append("量能放大")
+    # 关键位：极值贴近昨结等关键价位，停滞含金量更高
+    ext_price = low if direction == "long" else high
+    levels = [safe_float(x, 0.0) for x in (key_levels or [])]
+    levels = [x for x in levels if x > 0]
+    if ext_price > 0 and levels:
+        nearest = min(abs(ext_price - x) / x * 100.0 for x in levels)
+        if nearest <= STALL_GRADE_KEY_LEVEL_NEAR_PCT:
+            score += 1; reasons.append("关键位附近")
+    # 外盘共振：伦敦金同向加分、逆向扣分
+    if ext_trend:
+        aligned = (ext_trend > 0) == (direction == "long")
+        if aligned:
+            score += 1; reasons.append("外盘同向")
+        else:
+            score -= 1; reasons.append("外盘逆向")
+    if direction == "long":
+        grade = ("A" if score >= STALL_GRADE_LONG_A_SCORE
+                 else "B" if score >= STALL_GRADE_LONG_B_SCORE else "C")
+    else:
+        reasons.append("做空信号偏弱,需更强确认")
+        if score >= STALL_GRADE_SHORT_A_SCORE and structure_ok and gravity_ok:
+            grade = "A"
+        elif score >= STALL_GRADE_SHORT_B_SCORE:
+            grade = "B"
+            if score >= STALL_GRADE_LONG_A_SCORE and not (structure_ok and gravity_ok):
+                reasons.append("做空A级需结构+重心配合")
+        else:
+            grade = "C"
+    return {"grade": grade, "score": score, "reasons": reasons,
+            "range_pct": range_pct, "vol_ratio": vol_ratio}
+
+
+def stall_serialize(series, alerted, acc, trade_key, vol=None, box=None):
+    """持久化序列/已提醒方向/累计交易秒/交易日 key 为可 JSON 化结构。
+
+    vol 为可选累计成交量序列 [(trade_sec, cumvol)]，旧文件无此字段可正常恢复。
+    """
+    payload = {
         "trade_key": str(trade_key or ""),
         "acc": round(float(acc), 3),
         "series": [[round(float(s), 3), float(p)] for s, p in series],
         "alerted": sorted(set(str(x) for x in (alerted or []))),
     }
+    if vol is not None:
+        payload["vol"] = [[round(float(s), 3), float(v)] for s, v in vol]
+    if box:
+        payload["box"] = {"high": float(box["high"]), "low": float(box["low"]),
+                          "trade_key": str(box.get("trade_key") or "")}
+    return payload
 
 
 def stall_restore(payload, today_key):
@@ -555,9 +726,66 @@ def stall_restore(payload, today_key):
         return None
     al = payload.get("alerted")
     alerted = {x for x in (al or []) if x in ("high", "low")} if isinstance(al, list) else set()
+    vol = []
+    raw_vol = payload.get("vol")
+    if isinstance(raw_vol, list):
+        for row in raw_vol:
+            try:
+                s_, v_ = float(row[0]), float(row[1])
+                if v_ > 0:
+                    vol.append((s_, v_))
+            except Exception:
+                continue
+    box = None
+    raw_box = payload.get("box")
+    if isinstance(raw_box, dict):
+        bh = safe_float(raw_box.get("high"), 0.0)
+        bl = safe_float(raw_box.get("low"), 0.0)
+        if bh > bl > 0 and str(raw_box.get("trade_key") or "") == tk:
+            box = {"high": bh, "low": bl, "trade_key": tk}
     return {
         "trade_key": tk,
         "acc": safe_float(payload.get("acc", 0.0), 0.0),
         "series": series,
         "alerted": alerted,
+        "vol": vol,
+        "box": box,
     }
+
+
+def stall_breakout(box, price, buffer_pct=STALL_BREAKOUT_BUFFER_PCT):
+    """箱体突破判定：破上沿超缓冲='up'，破下沿超缓冲='down'，否则 None。"""
+    if not isinstance(box, dict):
+        return None
+    high = safe_float(box.get("high"), 0.0)
+    low = safe_float(box.get("low"), 0.0)
+    price = safe_float(price, 0.0)
+    if not (high > low > 0 and price > 0):
+        return None
+    if price > high * (1.0 + buffer_pct / 100.0):
+        return "up"
+    if price < low * (1.0 - buffer_pct / 100.0):
+        return "down"
+    return None
+
+
+def stall_log_append(records, rec, cap=STALL_LOG_CAP):
+    """触发记录追加并截断到最近 cap 条；records 非 list 时从空开始。"""
+    out = list(records) if isinstance(records, list) else []
+    if isinstance(rec, dict):
+        out.append(rec)
+    if cap and len(out) > cap:
+        out = out[-cap:]
+    return out
+
+
+def stall_outcome(rec, later_price):
+    """触发后收益%：按信号方向计（做多涨为正、做空跌为正、双停滞按原始涨跌）。"""
+    if not isinstance(rec, dict):
+        return None
+    base = safe_float(rec.get("price"), 0.0)
+    later = safe_float(later_price, 0.0)
+    if base <= 0 or later <= 0:
+        return None
+    pct = (later - base) / base * 100.0
+    return -pct if rec.get("direction") == "short" else pct

@@ -55,6 +55,8 @@ try:
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
         ag_trade_key as _ag_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
+        stall_grade as _stall_grade, stall_breakout as _stall_breakout,
+        stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +83,8 @@ except Exception:
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
         ag_trade_key as _ag_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
+        stall_grade as _stall_grade, stall_breakout as _stall_breakout,
+        stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
     )
 
 def play_remind_sound():
@@ -2196,9 +2200,13 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 change = latest - prev_settle
                 chg_pct_val = (change / prev_settle * 100.0) if prev_settle > 0 else 0.0
                 contract_name = contract
+                # 新浪 nf_ 字段：vals[13]=持仓量 vals[14]=累计成交量（真实值，非占位）
+                vol_val = safe_float(vals[14], 0.0) if len(vals) > 14 else 0.0
+                oi_val = safe_float(vals[13], 0.0) if len(vals) > 13 else 0.0
                 return {
                     'latest': latest, 'high': high_val, 'low': low_val,
-                    'change': change, 'chg_pct': chg_pct_val, 'contract': contract_name
+                    'change': change, 'chg_pct': chg_pct_val, 'contract': contract_name,
+                    'volume': vol_val, 'open_interest': oi_val
                 }
         except Exception as e:
             log_error(e, "get_quote")
@@ -2239,6 +2247,10 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
             src_label = "新浪"
             latest, high_val, low_val = q['latest'], q['high'], q['low']
             change, chg_pct_val, contract_name = q['change'], q['chg_pct'], q['contract']
+            if q.get('volume', 0) > 0:
+                volume = str(int(q['volume']))
+            if q.get('open_interest', 0) > 0:
+                open_interest = str(int(q['open_interest']))
             # 非主力合约新浪昨结字段可能回填最新价，涨跌≈0 时用东财 f60 昨结算校正
             if latest > 0 and not is_gold and abs(change) < latest * 0.001:
                 settle_em = self._em_pre_settle(contract)
@@ -2291,6 +2303,10 @@ class DomesticCommodityQuoteSource(BaseQuoteSource):
                 src_label = "新浪"
                 latest, high_val, low_val = q2['latest'], q2['high'], q2['low']
                 change, chg_pct_val, contract_name = q2['change'], q2['chg_pct'], q2['contract']
+                if q2.get('volume', 0) > 0:
+                    volume = str(int(q2['volume']))
+                if q2.get('open_interest', 0) > 0:
+                    open_interest = str(int(q2['open_interest']))
 
         if latest > 0:
             if high_val <= 0:
@@ -4069,7 +4085,11 @@ class ClockWindow(QWidget):
         self._stall_acc = {"AG": 0.0}
         self._stall_last_open_ts = {"AG": None}
         self._stall_trade_key = {"AG": ""}
+        self._stall_vol = []  # [(trade_sec, 累计成交量)]，供信号分级量能项
         self._stall_save_tick = 0
+        self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
+        self._stall_log_tick = 0
+        self._vol_suspect_day = ""  # 成交量字段可疑已报的交易日，每天只报一次
 
         self.silver_data = {
             "contract": DEFAULT_AG_CONTRACT,
@@ -5463,6 +5483,8 @@ class ClockWindow(QWidget):
                 self._stall_alerted["AG"] = set()
                 self._stall_acc["AG"] = 0.0
                 self._stall_trade_key["AG"] = tkey
+                self._stall_vol = []
+                self._stall_box = None
             # 仅连续开市内累加交易秒；休市后重开不跨段补墙钟时长
             last = self._stall_last_open_ts["AG"]
             if last is not None and now_ts - last <= 60:
@@ -5474,6 +5496,23 @@ class ClockWindow(QWidget):
             cut = acc - _STALL_WINDOW_SEC - _STALL_KEEP_MARGIN_SEC
             while arr and arr[0][0] < cut:
                 arr.pop(0)
+            # 累计成交量采样：占位常量 467827 跳过；倒退（换源/重置）则清表重记
+            cumvol = safe_float(info.get("volume", 0), 0.0)
+            if cumvol > 0 and cumvol != 467827:
+                if self._stall_vol and cumvol < self._stall_vol[-1][1]:
+                    self._stall_vol = []
+                self._stall_vol.append((acc, cumvol))
+                while self._stall_vol and self._stall_vol[0][0] < cut:
+                    self._stall_vol.pop(0)
+            # 成交量自检：开市满30分钟量仍不变/占位而价格在动，字段位置可疑，每天报一次到 error.log
+            if (acc >= 1800 and self._vol_suspect_day != tkey
+                    and len(arr) >= 2 and arr[-1][1] != arr[0][1]):
+                vol_stuck = (not self._stall_vol
+                             or self._stall_vol[-1][1] <= self._stall_vol[0][1])
+                if vol_stuck:
+                    self._vol_suspect_day = tkey
+                    log_error(Exception("stall volume field suspect: cumvol stuck/placeholder"),
+                              "stall_volume_check")
         except Exception:
             pass
 
@@ -5481,10 +5520,121 @@ class ClockWindow(QWidget):
     def _stall_fmt(p):
         return "%.0f" % p
 
+    def _stall_key_levels(self):
+        """关键位：昨结（现价-涨跌推导）。silver_data 无昨高/昨低字段，只有当日高低。"""
+        try:
+            price = safe_float(self.silver_data.get("price"), 0.0)
+            change = safe_float(str(self.silver_data.get("change", "")).replace("+", ""), 0.0)
+            prev_settle = price - change
+            return [prev_settle] if price > 0 and prev_settle > 0 else []
+        except Exception:
+            return []
+
+    def _stall_ext_trend(self):
+        """外盘方向：伦敦金涨跌幅符号，死区0.05%；数据未就绪返回0。"""
+        try:
+            if not getattr(self, "xau_live", False):
+                return 0
+            pct = safe_float(str(self.xau_data.get("change_pct", "")).replace("%", "").replace("+", ""), 0.0)
+            if pct > 0.05:
+                return 1
+            if pct < -0.05:
+                return -1
+            return 0
+        except Exception:
+            return 0
+
+    def _stall_grade_suffix(self, arr, st, direction):
+        """信号分级后缀：只评质量，不改变方向、不抑制弹窗。返回 (后缀, 分级dict)。"""
+        try:
+            g = _stall_grade(arr, st, direction, vol_series=self._stall_vol,
+                             key_levels=self._stall_key_levels(),
+                             ext_trend=self._stall_ext_trend())
+            return "｜信号等级 %s（%s）" % (g["grade"], "、".join(g["reasons"])), g
+        except Exception:
+            return "", {}
+
+    def _stall_log_record(self, direction, grade, score, reasons, price, high, low):
+        """触发记录追加到 stall_log.json（最近500条），供事后复盘等级含金量。"""
+        try:
+            path = os.path.join(CONFIG_DIR, "stall_log.json")
+            records = []
+            if os.path.exists(path):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        records = json.load(f)
+                except Exception:
+                    records = []
+            rec = {"ts": time.time(), "trade_key": self._stall_trade_key.get("AG", ""),
+                   "direction": direction, "grade": grade, "score": score,
+                   "reasons": list(reasons or []), "price": price,
+                   "high": high, "low": low,
+                   "outcome_1h": None, "outcome_4h": None}
+            records = _stall_log_append(records, rec)
+            tmp = path + ".tmp"
+            with _cfg_lock:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(records, f, ensure_ascii=False)
+                os.replace(tmp, path)
+        except Exception as e:
+            log_error(e, "stall_log")
+
+    def _stall_log_fill_outcomes(self):
+        """每约60秒回填触发后1h/4h收益（按信号方向计，墙钟）。"""
+        try:
+            cur = safe_float(self.silver_data.get("price"), 0.0)
+            if cur <= 0:
+                return
+            path = os.path.join(CONFIG_DIR, "stall_log.json")
+            if not os.path.exists(path):
+                return
+            with open(path, encoding="utf-8") as f:
+                records = json.load(f)
+            if not isinstance(records, list):
+                return
+            now_ts, changed = time.time(), False
+            for rec in records:
+                if not isinstance(rec, dict):
+                    continue
+                age = now_ts - safe_float(rec.get("ts"), 0.0)
+                if rec.get("outcome_1h") is None and age >= 3600:
+                    rec["outcome_1h"] = _stall_outcome(rec, cur); changed = True
+                if rec.get("outcome_4h") is None and age >= 14400:
+                    rec["outcome_4h"] = _stall_outcome(rec, cur); changed = True
+            if changed:
+                tmp = path + ".tmp"
+                with _cfg_lock:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(records, f, ensure_ascii=False)
+                    os.replace(tmp, path)
+        except Exception:
+            pass
+
     def _check_stall_alerts(self, now):
         try:
             if not self._quote_market_open("沪银"):
                 return
+            self._stall_log_tick += 1
+            if self._stall_log_tick >= 60:
+                self._stall_log_tick = 0
+                self._stall_log_fill_outcomes()
+            cur0 = safe_float(self.silver_data.get("price"), 0.0)
+            # 双停滞箱体突破：破沿超缓冲弹一次，然后清箱体
+            if self._stall_box and cur0 > 0:
+                if self._stall_box.get("trade_key") != self._stall_trade_key.get("AG"):
+                    self._stall_box = None
+                else:
+                    brk = _stall_breakout(self._stall_box, cur0)
+                    if brk:
+                        box, self._stall_box = self._stall_box, None
+                        self._stall_log_record("breakout_" + brk, "", None, [],
+                                               cur0, box["high"], box["low"])
+                        play_remind_sound()
+                        SilentTipDialog("箱体突破", "沪银(%s) %s箱体，区间 %s~%s，现价 %s" % (
+                            self.ag_contract, "上破" if brk == "up" else "下破",
+                            self._stall_fmt(box["low"]), self._stall_fmt(box["high"]),
+                            self._stall_fmt(cur0))).exec_()
+                        return
             arr = self._stall_series.get("AG", [])
             acc = self._stall_acc.get("AG", 0.0)
             st = _stall_status(arr, acc)
@@ -5511,6 +5661,10 @@ class ClockWindow(QWidget):
                 msg = "%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
                     label, lp, hp, px, box)
                 title = "双停滞·箱体压缩"
+                self._stall_box = {"high": st["high_price"], "low": st["low_price"],
+                                   "trade_key": self._stall_trade_key.get("AG", "")}
+                self._stall_log_record("dual", "", None, [], cur,
+                                       st["high_price"], st["low_price"])
             elif fire_low:
                 alerted.add("low")
                 lp = self._stall_fmt(st["low_price"])
@@ -5518,7 +5672,11 @@ class ClockWindow(QWidget):
                 tag = st["low_tag"] or "反弹后停滞"
                 msg = "%s 2小时未创新低，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
                     label, px, lp, tag, pct)
+                suffix, g = self._stall_grade_suffix(arr, st, "long")
+                msg += suffix
                 title = "做多提示"
+                self._stall_log_record("long", g.get("grade", ""), g.get("score"),
+                                       g.get("reasons"), cur, st["high_price"], st["low_price"])
             else:
                 alerted.add("high")
                 hp = self._stall_fmt(st["high_price"])
@@ -5526,7 +5684,11 @@ class ClockWindow(QWidget):
                 tag = st["high_tag"] or "回撤后停滞"
                 msg = "%s 2小时未创新高，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
                     label, px, hp, tag, pct)
+                suffix, g = self._stall_grade_suffix(arr, st, "short")
+                msg += suffix
                 title = "做空提示"
+                self._stall_log_record("short", g.get("grade", ""), g.get("score"),
+                                       g.get("reasons"), cur, st["high_price"], st["low_price"])
             play_remind_sound()
             SilentTipDialog(title, msg).exec_()
         except Exception:
@@ -5540,7 +5702,8 @@ class ClockWindow(QWidget):
                 self._stall_series.get("AG", []),
                 self._stall_alerted.get("AG", set()),
                 self._stall_acc.get("AG", 0.0),
-                self._stall_trade_key.get("AG", ""))
+                self._stall_trade_key.get("AG", ""),
+                vol=self._stall_vol, box=self._stall_box)
             path = os.path.join(CONFIG_DIR, "stall_series.json")
             tmp = path + ".tmp"
             with _cfg_lock:
@@ -5568,6 +5731,8 @@ class ClockWindow(QWidget):
             self._stall_alerted["AG"] = set(restored["alerted"])
             self._stall_acc["AG"] = restored["acc"]
             self._stall_trade_key["AG"] = restored["trade_key"]
+            self._stall_vol = restored.get("vol") or []
+            self._stall_box = restored.get("box")
             self._stall_last_open_ts["AG"] = None
         except Exception:
             pass

@@ -284,6 +284,76 @@ check("贴上沿位置100", L.stall_box_position(10460, 10380, 10460) == 100.0)
 check("贴下沿位置0", L.stall_box_position(10380, 10380, 10460) == 0.0)
 check("高低相等位置无效", L.stall_box_position(100, 10000, 10000) is None)
 
+# ---- 信号分级 stall_grade ----
+# 强做空：LH + 重心下移 + 回撤适中 + 区间宽 + 量能萎缩 => A
+_gs = [(0, 10500), (600, 10480), (1800, 10460), (3600, 10440),
+       (5400, 10420), (7200, 10440)]
+_gst = L.stall_status(_gs, 7200)
+_gvol = [(0, 100000), (5400, 190000), (7200, 200000)]  # 前90m增9万,近30m增1万
+_g = L.stall_grade(_gs, _gst, "short", vol_series=_gvol)
+check("强做空等级A", _g["grade"] == "A" and _g["score"] >= 3)
+check("强做空含结构LH", "结构LH" in _g["reasons"])
+check("强做空量能萎缩", "量能萎缩" in _g["reasons"] and _g["vol_ratio"] is not None and _g["vol_ratio"] < 0.7)
+# 弱做多：区间窄 + 重心逆向(下移) + 贴极值 => C
+_ws = [(0, 10010), (1800, 10005), (3600, 10002), (5400, 10000), (7200, 10003)]
+_wst = {"high_price": 10010, "low_price": 10000, "high_pct": 0.07, "low_pct": 0.03}
+_w = L.stall_grade(_ws, _wst, "long")
+check("弱做多等级C", _w["grade"] == "C" and _w["score"] <= 0)
+check("弱做多区间过窄", "区间过窄,噪音" in _w["reasons"])
+check("无量能数据不崩", _w["vol_ratio"] is None and "量能无数据" not in _w["reasons"])
+# 量能占位常量（增量为零）=> 无数据
+_pv = L.stall_grade(_gs, _gst, "short", vol_series=[(0, 467827), (5400, 467827), (7200, 467827)])
+check("占位量能判无数据", _pv["vol_ratio"] is None and "量能无数据" in _pv["reasons"])
+# 持久化带 vol 往返 + 旧 payload 无 vol 可恢复
+_vpayload = L.stall_serialize(_ser, {"low"}, 5000.0, "20261220", vol=[(0, 1000), (5000, 9000)])
+_vround = L.stall_restore(_vpayload, "20261220")
+check("持久化vol往返", _vround is not None and _vround["vol"] == [(0.0, 1000.0), (5000.0, 9000.0)])
+_old = L.stall_restore(_payload, "20261220")
+check("旧payload无vol恢复", _old is not None and _old["vol"] == [])
+
+# 方向不对称：同样3分，做多=A，做空=B（门槛更高）
+_asym_st = {"high_price": 10500, "low_price": 10474, "high_pct": 0.57, "low_pct": 0.1}
+_asym_short = L.stall_grade(_gs, _asym_st, "short")
+check("做空3分只到B", _asym_short["score"] == 3 and _asym_short["grade"] == "B")
+_ls = [(0, 10000), (600, 10020), (1800, 10040), (3600, 10060), (5400, 10080), (7200, 10060)]
+_lst = {"high_price": 10080, "low_price": 10000, "high_pct": 0.2, "low_pct": 0.6}
+_asym_long = L.stall_grade(_ls, _lst, "long")
+check("做多3分到A", _asym_long["score"] >= 3 and _asym_long["grade"] == "A")
+check("做空理由含门槛提示", any("做空信号偏弱" in r for r in _asym_short["reasons"]))
+
+# ---- 关键位/外盘共振 ----
+_kl = L.stall_grade(_ls, _lst, "long", key_levels=[10005])
+check("关键位附近加分", "关键位附近" in _kl["reasons"])
+_kl2 = L.stall_grade(_ls, _lst, "long", key_levels=[9000])
+check("远离关键位不加分", "关键位附近" not in _kl2["reasons"])
+_ext1 = L.stall_grade(_ls, _lst, "long", ext_trend=1)
+_ext2 = L.stall_grade(_ls, _lst, "long", ext_trend=-1)
+check("外盘同向加分", "外盘同向" in _ext1["reasons"] and _ext1["score"] == _asym_long["score"] + 1)
+check("外盘逆向扣分", "外盘逆向" in _ext2["reasons"] and _ext2["score"] == _asym_long["score"] - 1)
+check("外盘平不加减", L.stall_grade(_ls, _lst, "long", ext_trend=0)["score"] == _asym_long["score"])
+
+# ---- 箱体突破 ----
+_box = {"high": 10460, "low": 10380, "trade_key": "20261221"}
+check("上破箱体", L.stall_breakout(_box, 10520) == "up")
+check("下破箱体", L.stall_breakout(_box, 10320) == "down")
+check("箱体内不报", L.stall_breakout(_box, 10400) is None)
+check("刚贴上沿缓冲内不报", L.stall_breakout(_box, 10463) is None)
+check("坏箱体不报", L.stall_breakout(None, 10520) is None and L.stall_breakout(_box, 0) is None)
+_bpayload = L.stall_serialize(_ser, {"high", "low"}, 7200.0, "20261220", box={"high": 10460, "low": 10380, "trade_key": "20261220"})
+_bround = L.stall_restore(_bpayload, "20261220")
+check("箱体持久化往返", _bround is not None and _bround["box"]["high"] == 10460)
+check("旧payload无箱体恢复", _old is not None and _old["box"] is None)
+
+# ---- 触发记录与收益回填 ----
+_recs = L.stall_log_append([{"ts": i} for i in range(600)], {"ts": 9999})
+check("记录截断500条", len(_recs) == 500 and _recs[-1]["ts"] == 9999)
+check("坏记录从空开始", L.stall_log_append("bad", {"ts": 1}) == [{"ts": 1}])
+check("做多收益为正", abs(L.stall_outcome({"direction": "long", "price": 10000}, 10100) - 1.0) < 1e-9)
+check("做空跌为正", abs(L.stall_outcome({"direction": "short", "price": 10000}, 9900) - 1.0) < 1e-9)
+check("双停滞原始涨跌", abs(L.stall_outcome({"direction": "dual", "price": 10000}, 9900) + 1.0) < 1e-9)
+check("收益坏数据None", L.stall_outcome({"direction": "long", "price": 0}, 100) is None)
+
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
