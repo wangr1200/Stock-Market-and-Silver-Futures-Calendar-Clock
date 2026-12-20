@@ -102,6 +102,8 @@ python create.py        # 或 run.bat
 
 **顺势 / 逆势标注依据**：15 分钟数据回测，做空顺势 30 分钟胜率 78%，逆势做多胜率 29%；逆势信号单独降一档并在复盘分组中单独统计胜率与兑现率。
 
+**回放样本并入**：`data/replay_samples.json`（历史 15/60 分钟 CSV 按现有规则回放生成）由 `import_replay_samples.py` 幂等导入 `stall_log.json`，记录标 `source=replay:*`、`trade_key=replay`，实盘回填判跨日跳过、不被覆盖。导入时从 CSV 重算触发前 2h 窗口高低点与 4h 后价格，结局标签复用 `stall_resolve_tag`，标签只用触发之后 K 线，无前视。局限：回放样本方向按顺趋势选取，全部记顺势，暂无逆势/震荡样本；历史 CSV 只有 OHLC，缺成交量、持仓、外盘涨跌特征；样本期以下跌段为主，胜率存在行情阶段偏向，需实盘样本积累后复核。
+
 ## 📱 手机版
 
 `mobile_hud.html` 内 `GAS_URL` 指向 Apps Script Web App（`/exec`）。脚本项目 `rili-close`：读台账 + 服务端批量抓行情，返回聚合 JSON / JSONP。改线上脚本后需在 Apps Script「部署 → 管理部署 → 编辑 → 新版本 → 部署」发布，`/exec` 才生效。
