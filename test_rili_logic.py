@@ -269,6 +269,21 @@ _ser_payload = L.stall_serialize(_ser, {"high"}, 5000.0, "20261220")
 _round = L.stall_restore(_ser_payload, "20261220")
 check("序列化往返一致", _round is not None and _round["series"] == _ser)
 
+# ---- 方向分组：只低 / 只高 / 双触发 ----
+_lo = L.stall_status([(0, 10000), (7200, 10067)], 7200)
+check("只触发未创新低", _lo["low_stale"] is True and _lo["high_stale"] is False)
+check("只低反弹百分比", _lo["low_pct"] is not None and abs(_lo["low_pct"] - 0.67) < 0.01)
+_hi = L.stall_status([(0, 10460), (7200, 10380)], 7200)
+check("只触发未创新高", _hi["high_stale"] is True and _hi["low_stale"] is False)
+check("只高回撤百分比", _hi["high_pct"] is not None and abs(_hi["high_pct"] - 0.76) < 0.01)
+_both = L.stall_status([(0, 10380), (0, 10460), (7200, 10438)], 7200)
+check("双触发高低都停滞", _both["high_stale"] is True and _both["low_stale"] is True)
+check("箱体位置约72%", _both["box_pct"] is not None and abs(_both["box_pct"] - 72.5) < 0.01)
+# 箱体位置边界：贴上沿 100，贴下沿 0，高低相等无效
+check("贴上沿位置100", L.stall_box_position(10460, 10380, 10460) == 100.0)
+check("贴下沿位置0", L.stall_box_position(10380, 10380, 10460) == 0.0)
+check("高低相等位置无效", L.stall_box_position(100, 10000, 10000) is None)
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))

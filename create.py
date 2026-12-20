@@ -5492,6 +5492,7 @@ class ClockWindow(QWidget):
                 ("XAG", "伦敦银现", self.xag_data, "伦敦银"),
             ]
             msgs = []
+            fired = set()
             for key, label, data, open_label in targets:
                 if not self._quote_market_open(open_label):
                     continue
@@ -5506,29 +5507,44 @@ class ClockWindow(QWidget):
                     alerted.discard("high")
                 if st["low_price"] is not None and cur < st["low_price"]:
                     alerted.discard("low")
-                if st["high_stale"] and "high" not in alerted:
+                fire_high = st["high_stale"] and "high" not in alerted
+                fire_low = st["low_stale"] and "low" not in alerted
+                if not fire_high and not fire_low:
+                    continue
+                px = self._stall_fmt(key, cur)
+                if fire_high and fire_low:
                     alerted.add("high")
-                    px = self._stall_fmt(key, cur)
-                    hp = self._stall_fmt(key, st["high_price"])
-                    if st["high_tag"] == "回撤后停滞" and st["high_pct"] is not None:
-                        msgs.append("%s 已 2 小时未创新高（回撤后停滞，回撤 %.2f%%），现价 %s，区间高点 %s" % (
-                            label, st["high_pct"], px, hp))
-                    else:
-                        msgs.append("%s 已 2 小时未创新高（贴高横盘），现价 %s，区间高点 %s" % (
-                            label, px, hp))
-                if st["low_stale"] and "low" not in alerted:
                     alerted.add("low")
-                    px = self._stall_fmt(key, cur)
+                    fired.add("high")
+                    fired.add("low")
                     lp = self._stall_fmt(key, st["low_price"])
-                    if st["low_tag"] == "反弹后停滞" and st["low_pct"] is not None:
-                        msgs.append("%s 已 2 小时未创新低（反弹后停滞，反弹 %.2f%%），现价 %s，区间低点 %s" % (
-                            label, st["low_pct"], px, lp))
-                    else:
-                        msgs.append("%s 已 2 小时未创新低（贴低横盘），现价 %s，区间低点 %s" % (
-                            label, px, lp))
+                    hp = self._stall_fmt(key, st["high_price"])
+                    box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
+                    msgs.append("%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
+                        label, lp, hp, px, box))
+                elif fire_low:
+                    alerted.add("low")
+                    fired.add("low")
+                    lp = self._stall_fmt(key, st["low_price"])
+                    pct = ("%.2f%%" % st["low_pct"]) if st["low_pct"] is not None else "--"
+                    msgs.append("%s 2小时未创新低，现价 %s，区间低点 %s（已反弹 %s）" % (
+                        label, px, lp, pct))
+                else:
+                    alerted.add("high")
+                    fired.add("high")
+                    hp = self._stall_fmt(key, st["high_price"])
+                    pct = ("%.2f%%" % st["high_pct"]) if st["high_pct"] is not None else "--"
+                    msgs.append("%s 2小时未创新高，现价 %s，区间高点 %s（已回撤 %s）" % (
+                        label, px, hp, pct))
             if msgs:
+                if fired == {"low"}:
+                    title = "做多提示"
+                elif fired == {"high"}:
+                    title = "做空提示"
+                else:
+                    title = "双停滞·箱体压缩"
                 play_remind_sound()
-                SilentTipDialog("2h 停滞提醒", "\n".join(msgs)).exec_()
+                SilentTipDialog(title, "\n".join(msgs)).exec_()
         except Exception:
             pass
 

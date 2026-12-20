@@ -465,6 +465,16 @@ def stall_bounce_pct(cur, ext):
     return (cur - ext) / ext * 100.0
 
 
+def stall_box_position(cur, low, high):
+    """现价在 [low, high] 箱体中的位置百分比 0(贴下沿)~100(贴上沿)；边界无效返回 None。"""
+    cur = safe_float(cur, 0.0)
+    low = safe_float(low, 0.0)
+    high = safe_float(high, 0.0)
+    if cur <= 0 or low <= 0 or high <= 0 or high <= low:
+        return None
+    return (cur - low) / (high - low) * 100.0
+
+
 def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
                  tolerance=STALL_TOLERANCE_SEC):
     """判定按累计交易秒（非墙钟）是否已满 window 未创新高 / 未创新低。
@@ -476,13 +486,14 @@ def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
       high_stale  高点出现满 window 未被突破，且现价未再破高
       low_stale   低点出现满 window 未被突破，且现价未再破低
       high_pct/low_pct  现价距高点回撤% / 距低点反弹%
+      box_pct           现价在区间 [low, high] 箱体中的位置 0~100
       high_tag/low_tag  贴高横盘/回撤后停滞；贴低横盘/反弹后停滞
     """
     pts = stall_window_filter(series, now_acc, window)
     res = {"enough": False, "high_price": None, "high_ts": None,
            "low_price": None, "low_ts": None,
            "high_stale": False, "low_stale": False,
-           "high_pct": None, "low_pct": None,
+           "high_pct": None, "low_pct": None, "box_pct": None,
            "high_tag": "", "low_tag": ""}
     if len(pts) < 2:
         return res
@@ -498,6 +509,7 @@ def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
     res["low_stale"] = (now_acc - low[0]) >= window - tolerance and cur >= low[1]
     res["high_pct"] = stall_drawdown_pct(cur, high[1])
     res["low_pct"] = stall_bounce_pct(cur, low[1])
+    res["box_pct"] = stall_box_position(cur, low[1], high[1])
     if res["high_stale"]:
         near = res["high_pct"] is not None and res["high_pct"] < STALL_NEAR_PCT
         res["high_tag"] = "贴高横盘" if near else "回撤后停滞"
