@@ -475,6 +475,20 @@ def stall_box_position(cur, low, high):
     return (cur - low) / (high - low) * 100.0
 
 
+def stall_alert_title(has_dual, fired):
+    """弹窗标题分组：同品种双触发=箱体压缩；全低=做多提示；全高=做空提示；跨品种混合=停滞提醒。
+
+    has_dual: 是否存在某品种 high/low 同时停滞；fired: 本轮触发方向集合 {"high","low"}。
+    """
+    if has_dual:
+        return "双停滞·箱体压缩"
+    if fired == {"low"}:
+        return "做多提示"
+    if fired == {"high"}:
+        return "做空提示"
+    return "停滞提醒"
+
+
 def stall_status(series, now_acc, window=STALL_WINDOW_SEC,
                  tolerance=STALL_TOLERANCE_SEC):
     """判定按累计交易秒（非墙钟）是否已满 window 未创新高 / 未创新低。

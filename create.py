@@ -55,6 +55,7 @@ try:
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
         ag_trade_key as _ag_trade_key, nat_trade_key as _nat_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
+        stall_alert_title as _stall_alert_title,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +82,7 @@ except Exception:
         STALL_KEEP_MARGIN_SEC as _STALL_KEEP_MARGIN_SEC,
         ag_trade_key as _ag_trade_key, nat_trade_key as _nat_trade_key,
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
+        stall_alert_title as _stall_alert_title,
     )
 
 def play_remind_sound():
@@ -5493,6 +5495,7 @@ class ClockWindow(QWidget):
             ]
             msgs = []
             fired = set()
+            dual = False
             for key, label, data, open_label in targets:
                 if not self._quote_market_open(open_label):
                     continue
@@ -5517,6 +5520,7 @@ class ClockWindow(QWidget):
                     alerted.add("low")
                     fired.add("high")
                     fired.add("low")
+                    dual = True
                     lp = self._stall_fmt(key, st["low_price"])
                     hp = self._stall_fmt(key, st["high_price"])
                     box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
@@ -5527,22 +5531,19 @@ class ClockWindow(QWidget):
                     fired.add("low")
                     lp = self._stall_fmt(key, st["low_price"])
                     pct = ("%.2f%%" % st["low_pct"]) if st["low_pct"] is not None else "--"
-                    msgs.append("%s 2小时未创新低，现价 %s，区间低点 %s（已反弹 %s）" % (
-                        label, px, lp, pct))
+                    tag = st["low_tag"] or "反弹后停滞"
+                    msgs.append("%s 2小时未创新低，现价 %s，区间低点 %s（%s，已反弹 %s）" % (
+                        label, px, lp, tag, pct))
                 else:
                     alerted.add("high")
                     fired.add("high")
                     hp = self._stall_fmt(key, st["high_price"])
                     pct = ("%.2f%%" % st["high_pct"]) if st["high_pct"] is not None else "--"
-                    msgs.append("%s 2小时未创新高，现价 %s，区间高点 %s（已回撤 %s）" % (
-                        label, px, hp, pct))
+                    tag = st["high_tag"] or "回撤后停滞"
+                    msgs.append("%s 2小时未创新高，现价 %s，区间高点 %s（%s，已回撤 %s）" % (
+                        label, px, hp, tag, pct))
             if msgs:
-                if fired == {"low"}:
-                    title = "做多提示"
-                elif fired == {"high"}:
-                    title = "做空提示"
-                else:
-                    title = "双停滞·箱体压缩"
+                title = _stall_alert_title(dual, fired)
                 play_remind_sound()
                 SilentTipDialog(title, "\n".join(msgs)).exec_()
         except Exception:
