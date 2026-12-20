@@ -553,6 +553,36 @@ _txt2 = L.stall_review_text(_rev2)
 check("文本含时段分组", "按时段" in _txt2 and "夜盘" in _txt2)
 check("文本含数据源分组", "按数据源" in _txt2 and "东财" in _txt2)
 
+# ---- 顺势/逆势/震荡判定：现价相对昨结，±0.05% 内为震荡 ----
+_SETTLE = 10000.0
+check("做多+涨势=顺势", L.stall_trend(10100, _SETTLE, "long")["trend"] == "顺势"
+      and L.stall_trend(10100, _SETTLE, "long")["reason"] == "顺势信号")
+check("做多+跌势=逆势", L.stall_trend(9900, _SETTLE, "long")["trend"] == "逆势"
+      and L.stall_trend(9900, _SETTLE, "long")["reason"] == "逆势信号，胜率低")
+check("做空+跌势=顺势", L.stall_trend(9900, _SETTLE, "short")["trend"] == "顺势")
+check("做空+涨势=逆势", L.stall_trend(10100, _SETTLE, "short")["trend"] == "逆势")
+check("±0.05%内=震荡不标注", L.stall_trend(10003, _SETTLE, "long")["trend"] == "震荡"
+      and L.stall_trend(10003, _SETTLE, "long")["reason"] is None)
+check("昨结无效=震荡无偏向", L.stall_trend(10000, 0, "long")["trend"] == "震荡"
+      and L.stall_trend(10000, 0, "long")["bias"] is None)
+check("逆势降档A→B", L.stall_trend_adjust("A", "逆势") == "B")
+check("逆势降档B→C", L.stall_trend_adjust("B", "逆势") == "C")
+check("顺势不升档", L.stall_trend_adjust("B", "顺势") == "B")
+check("震荡不改级", L.stall_trend_adjust("B", "震荡") == "B")
+
+# ---- 复盘按顺势/逆势分组 ----
+_rev3 = L.stall_review_summary([
+    {"grade": "A", "trend": "顺势", "outcome_1h": 1.0, "outcome_tag": "兑现"},
+    {"grade": "A", "trend": "顺势", "outcome_1h": 1.0, "outcome_tag": "兑现"},
+    {"grade": "B", "trend": "逆势", "outcome_4h": -0.5, "outcome_tag": "失效"},
+])
+check("趋势分组条数", _rev3["by_trend"]["顺势"]["n"] == 2 and _rev3["by_trend"]["逆势"]["n"] == 1)
+check("趋势分组兑现率", _rev3["by_trend"]["顺势"]["tag_win"] == 2
+      and _rev3["by_trend"]["逆势"]["tag_lose"] == 1)
+_txt3 = L.stall_review_text(_rev3)
+check("文本含趋势分组", "按顺势/逆势" in _txt3 and "顺势" in _txt3 and "逆势" in _txt3)
+
+
 
 # ---- 可配置参数：缺失/非法回退默认，合法覆盖 ----
 def _ts(y, m, d, hh=12, mm=0):

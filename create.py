@@ -69,6 +69,7 @@ try:
         stall_grade_discrimination as _stall_grade_discrimination,
         stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
+        stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -109,6 +110,7 @@ except Exception:
         stall_grade_discrimination as _stall_grade_discrimination,
         stall_popup_bump as _stall_popup_bump, stall_popup_text as _stall_popup_text,
         stall_weekly_report as _stall_weekly_report, stall_weekly_text as _stall_weekly_text,
+        stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
     )
 
 def play_remind_sound():
@@ -4115,6 +4117,7 @@ class ClockWindow(QWidget):
         self._stall_popup = self._stall_popup_load()  # {日期: 弹窗次数} 疲劳统计
         self._stall_save_tick = 0
         self._stall_box = None  # 双停滞箱体 {high, low, trade_key}，等突破提醒
+        self._stall_exits = []  # 顺势信号平仓提醒 [{acc, direction, price, trade_key, stage}]
         self._stall_log_tick = 0
         self._stall_review = None  # 按等级分组的复盘汇总（A/B/C 胜率/均值）
         self._vol_suspect_day = ""  # 成交量字段可疑已报的交易日，每天只报一次
@@ -5606,6 +5609,15 @@ class ClockWindow(QWidget):
                 g["reasons"].append(macro["reason"])
             if macro["hit"]:
                 g["grade"] = _stall_downgrade(g["grade"])
+            # 顺势/逆势：现价相对昨结判当日趋势；逆势降一档，顺势不升档
+            cur_px = safe_float(self.silver_data.get("price"), 0.0)
+            chg = safe_float(str(self.silver_data.get("change", "")).replace("+", ""), 0.0)
+            prev_settle = cur_px - chg
+            tr = _stall_trend(cur_px, prev_settle, direction)
+            if tr["reason"]:
+                g["reasons"].append(tr["reason"])
+            g["trend"] = tr["trend"]
+            g["grade"] = _stall_trend_adjust(g["grade"], tr["trend"])
             # 持仓关联：同向/反向标注；读不到不报错
             try:
                 pos = fetch_positions()
@@ -5628,7 +5640,7 @@ class ClockWindow(QWidget):
             return "", {}
 
     def _stall_log_record(self, direction, grade, score, reasons, price, high, low,
-                          session="", source=""):
+                          session="", source="", trend=""):
         """触发记录追加到 stall_log.json（最近500条），供事后复盘等级含金量。"""
         try:
             path = os.path.join(CONFIG_DIR, "stall_log.json")
@@ -5644,6 +5656,7 @@ class ClockWindow(QWidget):
                    "direction": direction, "grade": grade, "score": score,
                    "reasons": list(reasons or []), "price": price,
                    "high": high, "low": low, "session": session, "source": source,
+                   "trend": trend,
                    "outcome_1h": None, "outcome_4h": None, "outcome_tag": None,
                    "review_note": ""}
             records = _stall_log_append(records, rec)
@@ -5778,6 +5791,29 @@ class ClockWindow(QWidget):
                 self._stall_log_tick = 0
                 self._stall_log_fill_outcomes()
             cur0 = safe_float(self.silver_data.get("price"), 0.0)
+            # 平仓提醒：顺势信号后1小时提醒看一眼，1.5小时提醒最迟平（交易秒计）
+            acc_now = self._stall_acc.get("AG", 0.0)
+            for ex in list(self._stall_exits):
+                if ex.get("trade_key") != self._stall_trade_key.get("AG"):
+                    self._stall_exits.remove(ex); continue
+                held = acc_now - ex["acc"]
+                stage = 2 if held >= 5400 else (1 if held >= 3600 else 0)
+                if stage > ex["stage"]:
+                    ex["stage"] = stage
+                    chg_pct = (cur0 / ex["price"] - 1) * 100 if cur0 > 0 and ex["price"] > 0 else 0.0
+                    if ex["direction"] == "short":
+                        chg_pct = -chg_pct
+                    play_remind_sound()
+                    SilentTipDialog(
+                        "平仓提醒" if stage == 1 else "最迟平仓提醒",
+                        "顺势%s信号已过%s，现价 %s，信号后涨跌 %+.2f%%。%s" % (
+                            "做多" if ex["direction"] == "long" else "做空",
+                            "1小时" if stage == 1 else "1.5小时",
+                            self._stall_fmt(cur0), chg_pct,
+                            "看一眼，利润窗口1~1.5小时" if stage == 1 else "拖过2小时利润易回吐，建议平掉")).exec_()
+                    if stage == 2:
+                        self._stall_exits.remove(ex)
+                    return
             # 双停滞箱体突破：破沿超缓冲弹一次，然后清箱体
             if self._stall_box and cur0 > 0:
                 if self._stall_box.get("trade_key") != self._stall_trade_key.get("AG"):
@@ -5815,13 +5851,19 @@ class ClockWindow(QWidget):
                 alerted.discard("low")
                 rb = _stall_repeat_check(self._stall_repeat, "long", acc, breakout=True)
                 self._stall_repeat = rb["state"]
+            # 只做顺势：现价相对昨结判当日趋势，逆势/震荡不弹（不消耗重复提醒名额，
+            # 趋势翻转后仍可弹）；双停滞无方向，同样不弹
+            chg = safe_float(str(self.silver_data.get("change", "")).replace("+", ""), 0.0)
+            bias = _stall_trend(cur, cur - chg, "long")["bias"]
+            allow_long = bias == "up"
+            allow_short = bias == "down"
             # 重复提醒状态机：首次放行；再停滞满2h可再弹一次(持续停滞)；之后不再重复
-            if st["high_stale"]:
+            if st["high_stale"] and allow_short:
                 rc_s = _stall_repeat_check(self._stall_repeat, "short", acc)
                 self._stall_repeat = rc_s["state"]
             else:
                 rc_s = {"allow": False, "repeated": False}
-            if st["low_stale"]:
+            if st["low_stale"] and allow_long:
                 rc_l = _stall_repeat_check(self._stall_repeat, "long", acc)
                 self._stall_repeat = rc_l["state"]
             else:
@@ -5856,11 +5898,13 @@ class ClockWindow(QWidget):
                     label, px, lp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "long")
                 msg += suffix
-                title = "做多提示" + ("（持续停滞）" if rc_l["repeated"] else "")
+                exit_dir = "long"
+                title = "顺势做多提示" + ("（持续停滞）" if rc_l["repeated"] else "")
                 self._stall_log_record("long", g.get("grade", ""), g.get("score"),
                                        g.get("reasons"), cur, st["high_price"], st["low_price"],
                                        session=g.get("session", cur_session),
-                                       source=g.get("source", cur_source))
+                                       source=g.get("source", cur_source),
+                                       trend=g.get("trend", ""))
             else:
                 alerted.add("high")
                 hp = self._stall_fmt(st["high_price"])
@@ -5870,14 +5914,30 @@ class ClockWindow(QWidget):
                     label, px, hp, tag, pct)
                 suffix, g = self._stall_grade_suffix(arr, st, "short")
                 msg += suffix
-                title = "做空提示" + ("（持续停滞）" if rc_s["repeated"] else "")
+                exit_dir = "short"
+                title = "顺势做空提示" + ("（持续停滞）" if rc_s["repeated"] else "")
                 self._stall_log_record("short", g.get("grade", ""), g.get("score"),
                                        g.get("reasons"), cur, st["high_price"], st["low_price"],
                                        session=g.get("session", cur_session),
-                                       source=g.get("source", cur_source))
+                                       source=g.get("source", cur_source),
+                                       trend=g.get("trend", ""))
+            # 收盘前警告：距本时段收盘不足1小时，利润窗口不够，隔段跳空风险自担
+            try:
+                _t = now_cn().replace(tzinfo=None)
+                _mins = _t.hour * 60 + _t.minute
+                _closes = [615, 690, 900, 150 + 1440]  # 10:15/11:30/15:00/次日02:30
+                _cur = _mins if _mins >= 180 else _mins + 1440
+                _left = min(c - _cur for c in _closes if c > _cur)
+                if _left < 60:
+                    msg += "｜⚠距收盘仅%d分钟，利润窗口不够，隔段有跳空风险" % _left
+            except Exception:
+                pass
             play_remind_sound()
             SilentTipDialog(title, msg).exec_()
             self._stall_popup_bump()
+            if 'exit_dir' in dir():
+                self._stall_exits.append({"acc": acc, "direction": exit_dir, "price": cur,
+                                           "trade_key": self._stall_trade_key.get("AG", ""), "stage": 0})
         except Exception:
             pass
 

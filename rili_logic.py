@@ -453,6 +453,7 @@ STALL_VOL_HOLD_SEC = 600               # 累计量连续不变满 10 分钟交�
 STALL_MACRO_WINDOW_MIN = 30            # 宏观预警：未来30分钟内重磅数据降档
 STALL_REPEAT_WINDOW_SEC = 2 * 3600    # 重复提醒：同方向再停滞满2h交易秒可再弹一次
 STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "FOMC", "利率决议")
+STALL_TREND_DEADBAND_PCT = 0.05  # 现价相对昨结 ±0.05% 内视为震荡（无趋势）
 
 
 def ag_trade_key(now_dt):
@@ -1036,6 +1037,46 @@ def stall_downgrade(grade):
     return {"A": "B", "B": "C"}.get(grade, grade)
 
 
+def stall_market_bias(price, prev_settle, deadband_pct=STALL_TREND_DEADBAND_PCT):
+    """当日趋势偏向：现价高于昨结超死区=up，低于=down，±死区内=flat；基准无效返回 None。"""
+    price = safe_float(price, 0.0)
+    base = safe_float(prev_settle, 0.0)
+    if price <= 0 or base <= 0:
+        return None
+    dev = (price - base) / base * 100.0
+    if dev > deadband_pct:
+        return "up"
+    if dev < -deadband_pct:
+        return "down"
+    return "flat"
+
+
+def stall_trend(price, prev_settle, direction, deadband_pct=STALL_TREND_DEADBAND_PCT):
+    """顺势/逆势/震荡判定。
+
+    direction: long/short。做多+涨势、做空+跌势=顺势；做多+跌势、做空+涨势=逆势；
+    震荡不标注。返回 {"trend": 顺势/逆势/震荡, "bias": up/down/flat/None,
+    "reason": 顺势信号/逆势信号，胜率低/None}。
+    """
+    bias = stall_market_bias(price, prev_settle, deadband_pct)
+    if bias is None or direction not in ("long", "short"):
+        return {"trend": "震荡", "bias": bias, "reason": None}
+    if bias == "flat":
+        return {"trend": "震荡", "bias": bias, "reason": None}
+    aligned = (direction == "long" and bias == "up") or \
+              (direction == "short" and bias == "down")
+    if aligned:
+        return {"trend": "顺势", "bias": bias, "reason": "顺势信号"}
+    return {"trend": "逆势", "bias": bias, "reason": "逆势信号，胜率低"}
+
+
+def stall_trend_adjust(grade, trend):
+    """逆势信号降一档（A→B、B→C）；顺势/震荡不升档、不改级。"""
+    if trend == "逆势":
+        return stall_downgrade(grade)
+    return grade
+
+
 def stall_position_note(direction, pos):
     """持仓关联标注：同向→已持有多/空单；反向→与当前持仓反向；无持仓/读不到返回 None。
 
@@ -1115,7 +1156,7 @@ def stall_review_summary(records):
         }
 
     groups, tot = {}, _bucket()
-    by_session, by_source = {}, {}
+    by_session, by_source, by_trend = {}, {}, {}
 
     def _fill(b, rec):
         tag = str(rec.get("outcome_tag") or "").strip()
@@ -1151,10 +1192,15 @@ def stall_review_summary(records):
         bsrc = by_source.setdefault(src, _bucket())
         bsrc["n"] += 1
         _fill(bsrc, rec)
+        trend = str(rec.get("trend") or "未知").strip() or "未知"
+        btr = by_trend.setdefault(trend, _bucket())
+        btr["n"] += 1
+        _fill(btr, rec)
     out = {k: _stats(b) for k, b in groups.items()}
     out["total"] = _stats(tot)
     out["by_session"] = {k: _stats(b) for k, b in by_session.items()}
     out["by_source"] = {k: _stats(b) for k, b in by_source.items()}
+    out["by_trend"] = {k: _stats(b) for k, b in by_trend.items()}
     return out
 
 
@@ -1204,7 +1250,7 @@ def stall_review_text(summary):
             _fmt_winrate(s["winrate4"]), _fmt_tagrate(s.get("tag_rate")))
 
     order = ["A", "B", "C"]
-    skip = ("total", "by_session", "by_source")
+    skip = ("total", "by_session", "by_source", "by_trend")
     grades = [g for g in order if g in summary]
     grades += [g for g in summary if g not in order and g not in skip]
     lines = []
@@ -1232,6 +1278,16 @@ def stall_review_text(summary):
         lines.append("—— 按数据源 ——")
         for k, s in by_src.items():
             lines.append(_group_line(k, s))
+    by_tr = summary.get("by_trend") or {}
+    if by_tr:
+        lines.append("—— 按顺势/逆势 ——")
+        tr_order = ["顺势", "逆势", "震荡", "未知"]
+        for k in tr_order:
+            if k in by_tr:
+                lines.append(_group_line(k, by_tr[k]))
+        for k, s in by_tr.items():
+            if k not in tr_order:
+                lines.append(_group_line(k, s))
     return "\n".join(lines) if lines else "暂无复盘样本"
 
 
