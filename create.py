@@ -4831,7 +4831,7 @@ class ClockWindow(QWidget):
         import io as _io
         try:
             url = ("https://raw.githubusercontent.com/wangr1200/"
-                   "Stock-Market-and-Silver-Futures-Calendar-Clock/main/data/snapshots.csv")
+                   "Stock-Market-and-Silver-Futures-Calendar-Clock/data/data/snapshots.csv")
             resp = http().get(url, headers=_SINA_HEADERS, timeout=10)
             if resp.status_code != 200:
                 return
