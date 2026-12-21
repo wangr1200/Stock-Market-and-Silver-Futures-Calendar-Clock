@@ -49,5 +49,6 @@ today_report.txt
 stall_*.json
 stall_*.txt
 
-# 本地历史行情与回放样本（不入库）
-data/
+# 本地历史行情与回放样本（不入库）；快照 CSV 放行入库
+data/*
+!data/snapshots.csv
