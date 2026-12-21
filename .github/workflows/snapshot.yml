@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: data
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -37,4 +39,4 @@ jobs:
             exit 0
           fi
           git commit -m "chore: external spot snapshot"
-          git push
+          git push origin HEAD:data
