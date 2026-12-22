@@ -401,6 +401,56 @@ def snap_cell_value(slot, hhmm, raw_price):
     return raw_price
 
 
+# 时点分钟线确认后多少分钟内仍做复核纠正；超过则锁定已存值，不再回改。
+SLOT_REVIEW_WINDOW_MIN = 10
+# 同 slot 目标收盘价与已存价的一致容差（0.05%），超差才判需纠正。
+SLOT_PRICE_TOLERANCE_PCT = 0.0005
+
+
+def pick_slot_close(slot, bars):
+    """从标准化分钟线 bars=[(hhmm, price), ...] 取目标 slot 收盘价。
+
+    仅当存在该时点分钟线时返回其收盘价；目标分钟线尚未生成（bars 只到前一根）
+    返回 None，不拿前一根分钟线冒充。"""
+    if not slot:
+        return None
+    for hhmm, price in bars or []:
+        if str(hhmm) == slot:
+            p = safe_float(price, 0.0)
+            return p if p > 0 else None
+    return None
+
+
+def slot_minutes_elapsed(slot, hhmm):
+    """当前墙钟距 slot 已过分钟数；slot 未到返回负数；解析失败返回 None。"""
+    try:
+        s = int(slot[:2]) * 60 + int(slot[3:5])
+        n = int(hhmm[:2]) * 60 + int(hhmm[3:5])
+        return n - s
+    except Exception:
+        return None
+
+
+def slot_price_needs_review(stored_price, confirmed_price, age_min,
+                            window_min=SLOT_REVIEW_WINDOW_MIN,
+                            tol_pct=SLOT_PRICE_TOLERANCE_PCT):
+    """复核纠正判定：目标分钟线已生成（confirmed_price>0）、仍在复核窗口内，
+    且与已存价偏差超容差 → True（用确认价纠正）。窗口外、已存价吻合或确认价缺失 → False。"""
+    if confirmed_price is None:
+        return False
+    if safe_float(confirmed_price, 0.0) <= 0:
+        return False
+    if age_min is None or age_min < 0:
+        return False
+    if age_min > window_min:
+        return False
+    cur = safe_float(stored_price, 0.0)
+    if cur <= 0:
+        return True
+    tol = cur * tol_pct
+    return abs(confirmed_price - cur) > tol
+
+
 # ---------------------------------------------------------------- 新鲜度
 def freshness_status(age_sec, market_open=True,
                      fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):

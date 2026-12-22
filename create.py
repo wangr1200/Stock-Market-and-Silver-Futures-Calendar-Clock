@@ -50,6 +50,9 @@ try:
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
         snap_cell_value as _logic_snap_cell_value,
+        pick_slot_close as _logic_pick_slot_close,
+        slot_minutes_elapsed as _logic_slot_minutes_elapsed,
+        slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
@@ -94,6 +97,9 @@ except Exception:
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
         snap_cell_value as _logic_snap_cell_value,
+        pick_slot_close as _logic_pick_slot_close,
+        slot_minutes_elapsed as _logic_slot_minutes_elapsed,
+        slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
@@ -4715,7 +4721,9 @@ class ClockWindow(QWidget):
         if now_cn().weekday() >= 5:
             return
         prev_day = (now_cn() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        for _attempt in range(6):
+        # 复核窗口 10 分钟：目标分钟线生成前反复等待，生成后用确认价纠正未确认存值；
+        # 窗口内 20 次 × 30s 轮询。
+        for _attempt in range(20):
             price = 0.0
             try:
                 price = self._fetch_slot_close(kind, symbol, slot, day)
@@ -4730,9 +4738,11 @@ class ClockWindow(QWidget):
                         cur_price = safe_float(cur.get("price", 0), 0.0) if isinstance(cur, dict) else 0.0
                         _hhmm = now_cn().strftime("%H:%M")
                         fresh = self._ref_date_fresh(slot, cur, day, prev_day, _hhmm) and cur_price > 0
-                        if fresh and abs(price - cur_price) / cur_price <= 0.03:
-                            return  # 已有当日基准且与分钟线收盘价吻合，不覆盖
-                        # 已有基准与分钟线价偏离超 3%，视为旧值脏价，用分钟线收盘价纠正
+                        age = _logic_slot_minutes_elapsed(slot, _hhmm)
+                        needs = _logic_slot_price_needs_review(cur_price, price, age)
+                        if fresh and not needs:
+                            return  # 已有当日基准，确认价吻合或已出复核窗口，不覆盖
+                        # 分钟线确认价偏离超容差 → 视为未确认存值/脏价，用确认价纠正
                         if not self._ref_price_anomaly(refs, price, kind):
                             refs[slot] = {"date": day, "price": price}
                             refs_snapshot = dict(refs)
@@ -4743,7 +4753,7 @@ class ClockWindow(QWidget):
                 except Exception as e:
                     log_error(e, "_record_close_worker")
                 return
-            time.sleep(15)
+            time.sleep(30)
 
     def _record_close_to_sheet(self, cfg_key, slot, day, price):
         """收盘基准落存后，独立线程把 日期/时点/品种/收盘价 追加到 Google 台账收盘基准表。"""
@@ -4896,18 +4906,14 @@ class ClockWindow(QWidget):
                 if not m:
                     return 0.0
                 arr = json.loads(m.group(0))
-                best = 0.0
+                bars = []
                 for row in arr:
                     d = str(row.get("d", ""))
                     if d[:10] != day:
                         continue
-                    t = d[11:16]
-                    c = safe_float(row.get("c", 0), 0.0)
-                    if t == slot:
-                        return c
-                    if t < slot:
-                        best = c
-                return best
+                    bars.append((d[11:16], safe_float(row.get("c", 0), 0.0)))
+                p = _logic_pick_slot_close(slot, bars)
+                return p if p is not None else 0.0
             else:
                 # 外盘基准与弹窗/用户看图同口径：优先全球期货现货全天分时（XAG/XAU），
                 # 覆盖全天且报价与现货白银图一致；取不到再回退外汇现货 fx 1 分钟线收盘。
@@ -4918,7 +4924,7 @@ class ClockWindow(QWidget):
                     if m:
                         obj = json.loads(m.group(1))
                         rows = obj.get("minLine_1d") or []
-                        best = 0.0
+                        bars = []
                         for row in rows:
                             if len(row) >= 10:
                                 t, p = row[4], row[1]
@@ -4926,14 +4932,10 @@ class ClockWindow(QWidget):
                                 t, p = row[0], row[1]
                             else:
                                 continue
-                            t = str(t)
-                            p = safe_float(p, 0.0)
-                            if t == slot:
-                                return p
-                            if t < slot:
-                                best = p
-                        if best > 0:
-                            return best
+                            bars.append((str(t), safe_float(p, 0.0)))
+                        p = _logic_pick_slot_close(slot, bars)
+                        if p is not None:
+                            return p
                 except Exception:
                     pass
                 # 回退：外汇现货 fx 1 分钟线收盘价（c）
@@ -4947,17 +4949,14 @@ class ClockWindow(QWidget):
                         body = resp.text.split("(", 1)[1].rsplit(")", 1)[0]
                         parsed = json.loads(body)
                         arr = parsed.get("result", {}).get("data", []) if isinstance(parsed, dict) else parsed
-                        best = 0.0
+                        bars = []
                         for row in (arr or []):
                             if isinstance(row, dict):
                                 t = str(row.get("d", ""))
-                                c = safe_float(row.get("c", 0), 0.0)
-                                if t[11:16] == slot:
-                                    return c
-                                if t[11:16] < slot:
-                                    best = c
-                        if best > 0:
-                            return best
+                                bars.append((t[11:16], safe_float(row.get("c", 0), 0.0)))
+                        p = _logic_pick_slot_close(slot, bars)
+                        if p is not None:
+                            return p
                 except Exception:
                     pass
                 return 0.0
@@ -5023,7 +5022,8 @@ class ClockWindow(QWidget):
             return False
 
     def _collect_snapshots(self, refs, cfg_key, kind, symbol, data_obj, now):
-        """采集当天五时点价格快照：已过时点优先分钟线就近取价，窗口内用实时价兜底；落本地+云端。"""
+        """采集当天五时点价格快照：只认目标时点分钟线收盘价；分钟线未生成则不落存（格内显 --），
+        由兜底线程在确认生成后补存/复核纠正。落本地+云端。"""
         try:
             # 周末内外盘均休市，不补抓历史槽位（避免定格价/旧连续合约/休市残留价污染基准），缺失槽位面板前向填充
             if now.weekday() >= 5:
@@ -5032,7 +5032,6 @@ class ClockWindow(QWidget):
             prev_day = (now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
             hhmm = now.strftime("%H:%M")
             now_min = now.hour * 60 + now.minute
-            live = safe_float((data_obj or {}).get("price", 0), 0.0) > 0
             for slot in self.SNAP_SLOTS:
                 cur = refs.get(slot)
                 if self._ref_date_fresh(slot, cur, day, prev_day, hhmm):
@@ -5045,8 +5044,7 @@ class ClockWindow(QWidget):
                     price = self._fetch_slot_close(kind, symbol, slot, day)
                 except Exception:
                     price = 0.0
-                if price <= 0 and live and 0 <= now_min - slot_min <= self.REF_SAVE_WINDOW_MIN:
-                    price = safe_float((data_obj or {}).get("price", 0), 0.0)
+                # 目标分钟线未确认生成：不拿前一根/实时价冒充，留空待兜底复核
                 if price <= 0:
                     continue
                 if self._ref_price_anomaly(refs, price, kind):
