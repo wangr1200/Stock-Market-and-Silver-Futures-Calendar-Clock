@@ -49,6 +49,7 @@ try:
         next_holiday as _logic_next_holiday,
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
+        snap_cell_value as _logic_snap_cell_value,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
@@ -92,6 +93,7 @@ except Exception:
         next_holiday as _logic_next_holiday,
         holiday_expiry_warning as _holiday_expiry_warning,
         ref_slot_now as _logic_ref_slot_now,
+        snap_cell_value as _logic_snap_cell_value,
         freshness_status as _freshness_status,
         FRESHNESS_DOT as _FRESHNESS_DOT, FRESHNESS_LABEL as _FRESHNESS_LABEL,
         stall_status as _stall_status, STALL_WINDOW_SEC as _STALL_WINDOW_SEC,
@@ -427,6 +429,7 @@ _NARWHAL_MATCHERS = [
     ("美联储利率决议 (FOMC)", lambda x: x.get("series_id") == "usa-policy-rate-decision"),
     ("美国CPI数据公布", lambda x: x.get("series_id") == "usa-consumer-prices"),
     ("美国PPI数据公布", lambda x: x.get("series_id") == "usa-producer-prices"),
+    ("美国PCE物价指数", lambda x: x.get("series_id") == "usa-income-and-spending"),
     ("欧洲央行利率决议", lambda x: x.get("series_id") == "emu-policy-rate-decision"),
 ]
 
@@ -434,6 +437,7 @@ _NARWHAL_MATCHERS = [
 _PUB_MEASURE = {
     "美国PPI数据公布": ["producer_price_change_yoy"],
     "美国CPI数据公布": ["cpi_yoy"],
+    "美国PCE物价指数": ["pce_price_index_yoy"],
     "欧洲央行利率决议": ["deposit_facility_rate"],
 }
 
@@ -1274,6 +1278,7 @@ def get_dynamic_macro_events():
     fomc_t, fomc_next = _next_or_recent_us(19, 2, 0)
     cpi_t, cpi_next = _next_or_recent_us(12, 20, 30)
     ppi_t, ppi_next = _next_or_recent_us(13, 20, 30)
+    pce_t, pce_next = _next_or_recent_us(23, 20, 30)
     ecb_t, ecb_next = _next_or_recent_eu(15, 20, 15)
 
     # 日历命中（Narwhal 主源，GoBull 兜底）用真实排期；未命中回退本地推算
@@ -1289,6 +1294,7 @@ def get_dynamic_macro_events():
     fomc_t, fomc_next = _cal_or_local("美联储利率决议 (FOMC)", fomc_t, fomc_next)
     cpi_t, cpi_next = _cal_or_local("美国CPI数据公布", cpi_t, cpi_next)
     ppi_t, ppi_next = _cal_or_local("美国PPI数据公布", ppi_t, ppi_next)
+    pce_t, pce_next = _cal_or_local("美国PCE物价指数", pce_t, pce_next)
     ecb_t, ecb_next = _cal_or_local("欧洲央行利率决议", ecb_t, ecb_next)
 
     events = [
@@ -1297,6 +1303,7 @@ def get_dynamic_macro_events():
         {"name": "美联储利率决议 (FOMC)", "time": fomc_t, "next_time": fomc_next},
         {"name": "美国CPI数据公布", "time": cpi_t, "next_time": cpi_next},
         {"name": "美国PPI数据公布", "time": ppi_t, "next_time": ppi_next},
+        {"name": "美国PCE物价指数", "time": pce_t, "next_time": pce_next},
         {"name": "欧洲央行利率决议", "time": ecb_t, "next_time": ecb_next}
     ]
     _macro_events_cache = {"ts": time.monotonic(), "events": events}
@@ -1307,6 +1314,7 @@ _MACRO_SHORT = {
     "美国非农就业报告 (NFP)": "非农NFP",
     "美国CPI数据公布": "美国CPI",
     "美国PPI数据公布": "美国PPI",
+    "美国PCE物价指数": "美国PCE",
     "美联储利率决议 (FOMC)": "美联储FOMC",
     "欧洲央行利率决议": "欧央行利率",
 }
@@ -1543,6 +1551,13 @@ class MacroDetailDialog(QDialog):
 
     def get_analysis_content(self):
         name = self.event_name
+        if "PCE" in name:
+            return (
+                "<b>【个人消费支出物价指数 (PCE) 解读】</b><br>"
+                "• <b>市场影响</b>：PCE 是美联储最看重的通胀指标，连同个人收入与支出一并发布，直接影响降息路径预期。<br>"
+                "• <b>贵金属联动</b>：核心 PCE 高于预期往往推升美债收益率与美元，短线压制黄金白银；通胀降温则强化宽松预期，利好贵金属走强。<br>"
+                "• <b>交易策略</b>：重点关注核心 PCE 环比与同比，结合前一日 CPI 交叉验证通胀粘性。"
+            )
         if "PPI" in name:
             return (
                 "<b>【生产者物价指数 (PPI) 解读】</b><br>"
@@ -2776,6 +2791,14 @@ class MacroDataWorker(QThread):
             "must": ["美国", "PPI"],
             "exclude": ["核心"],
             "actual": r"PPI(?:同比|年率)(?:增长|上涨|上升|录得|为)?\s*(\d+(?:\.\d+)?)\s*%",
+            "consensus": r"(?:预期|预估)(?:为|值)?\s*(\d+(?:\.\d+)?)\s*%",
+            "unit": "%",
+        },
+        {
+            "key": "美国PCE物价指数",
+            "must": ["美国", "PCE"],
+            "exclude": ["核心"],
+            "actual": r"PCE(?:物价指数)?(?:同比|年率)(?:增长|上涨|上升|录得|为)?\s*(\d+(?:\.\d+)?)\s*%",
             "consensus": r"(?:预期|预估)(?:为|值)?\s*(\d+(?:\.\d+)?)\s*%",
             "unit": "%",
         },
@@ -6255,11 +6278,6 @@ class ClockWindow(QWidget):
         def _snap_cells(refs, dec, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             cells = []
-            last = None
-            try:
-                now_min = int(_hhmm[:2]) * 60 + int(_hhmm[3:5]) if _hhmm else 999
-            except Exception:
-                now_min = 999
             # 先解析各槽位原始有效快照价（缺失记 None，不做前向填充），供环比基准使用
             raw = []
             for s in self.SNAP_SLOTS:
@@ -6272,14 +6290,8 @@ class ClockWindow(QWidget):
                     p = None
                 raw.append(p)
             for i, s in enumerate(self.SNAP_SLOTS):
-                price = raw[i]
-                if price is not None:
-                    last = price
-                else:
-                    slot_min = int(s[:2]) * 60 + int(s[3:5])
-                    # 时点已到但未开市/无成交根：沿用上一个已有时点的收盘价；尚未到的时点仍显 --
-                    if last is not None and slot_min <= now_min:
-                        price = last
+                # 界面口径：时点已到且当日已采到收盘价才显示；未到或缺值显 --，不沿用昨天/上一时点残留
+                price = _logic_snap_cell_value(s, _hhmm, raw[i])
                 if price is None:
                     txt, cl = "--", _m
                 else:
@@ -7362,7 +7374,7 @@ class ClockWindow(QWidget):
                 return (0 if ago <= RECENT_SEC else 2, ago)
             return (1, sec)
         upcoming.sort(key=_rank)
-        upcoming = upcoming[:6]
+        upcoming = upcoming[:7]
 
         def _fmt_cd(sec_val):
             days = sec_val // 86400
