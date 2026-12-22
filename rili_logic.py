@@ -133,13 +133,20 @@ def next_workday(dt):
     return dt
 
 
-def trade_date(date, session):
-    """期货交易日还原：夜盘（前一晚 21:00 起）归次一交易日，跳过周末；日盘归当日。
-    date 为台账留存的 YYYYMMDD 自然日。"""
+def trade_date(date, session, moment=""):
+    """期货交易日还原：夜盘晚段（21:00–23:59）归次一交易日，凌晨段（00:00–02:30）归当日；
+    日盘归当日。date 为台账留存的 YYYYMMDD 自然日，moment 为 HH:MM:SS。"""
     try:
         dt = datetime.datetime.strptime(str(date), "%Y%m%d")
         if session == "夜盘":
-            dt = next_workday(dt + datetime.timedelta(days=1))
+            hh = None
+            try:
+                hh = int(str(moment).strip().split(":")[0])
+            except Exception:
+                hh = None
+            # 凌晨段（00:00–02:30）属于前一晚开盘、交易日即当日；晚段或时刻缺失才顺延次一工作日
+            if hh is None or hh >= 3:
+                dt = next_workday(dt + datetime.timedelta(days=1))
         return dt.strftime("%Y%m%d")
     except Exception:
         return date
@@ -166,7 +173,7 @@ def session_lots(deals):
         try:
             date = str(d[1]).strip()
             session = str(d[2]).strip() or "未知"
-            trade = trade_date(date, session)
+            trade = trade_date(date, session, d[3])
             direction = str(d[4]).strip()
             oc = str(d[5]).strip()
             lots = safe_float(d[7])
@@ -193,7 +200,7 @@ def session_pnl_groups(deals):
             pnl = float(str(d[9]).replace(",", ""))
         except Exception:
             continue
-        td = trade_date(date, s)
+        td = trade_date(date, s, d[3])
         key = "夜盘" if s == "夜盘" else "日盘"
         g = groups.setdefault(td, {"夜盘": 0.0, "日盘": 0.0, "nn": 0, "dn": 0})
         g[key] += pnl
