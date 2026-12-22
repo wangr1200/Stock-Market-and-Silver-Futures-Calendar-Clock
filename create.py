@@ -76,6 +76,8 @@ try:
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
         STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
+        trend_down_initial_state as _trend_down_initial_state,
+        trend_down_feed as _trend_down_feed, falling_bars as _falling_bars,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -123,6 +125,8 @@ except Exception:
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
         STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
+        trend_down_initial_state as _trend_down_initial_state,
+        trend_down_feed as _trend_down_feed, falling_bars as _falling_bars,
     )
 
 def play_remind_sound():
@@ -2696,6 +2700,68 @@ class CommodityQuoteWorker(QThread):
                 break
 
 
+class TrendDownWorker(QThread):
+    """120 分钟线连跌提醒：低频拉东财 AG 120 分钟收盘序列，回传旧->新收盘价与最新根时间戳。"""
+    trend_down_fetched = pyqtSignal(dict)
+
+    def __init__(self, contract_getter=None):
+        super().__init__()
+        self.contract_getter = contract_getter
+        self._stop_evt = threading.Event()
+
+    def stop(self):
+        self._stop_evt.set()
+
+    def _fetch_closes(self, contract):
+        secids = []
+        c = (contract or "").strip().upper()
+        if re.match(r"^AG\d{4}$", c):
+            secids += [f"113.{c}", f"113.{c.lower()}"]
+        secids += ["113.AG0", "113.ag0", "113.AG9999"]
+        em_headers = {"Referer": "https://quote.eastmoney.com", "User-Agent": "Mozilla/5.0"}
+        for secid in secids:
+            try:
+                url = (f"https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}"
+                       "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58"
+                       "&klt=120&fqt=1&end=20500101&lmt=20")
+                resp = http().get(url, headers=em_headers, timeout=T_EM)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json().get("data")
+                klines = (data or {}).get("klines") or []
+                closes, bar_time = [], ""
+                for row in klines:
+                    parts = str(row).split(",")
+                    if len(parts) < 3:
+                        continue
+                    cv = safe_float(parts[2], 0.0)
+                    if cv > 100:  # 过滤异常脏价（错位的外盘量级）
+                        closes.append(cv)
+                        bar_time = parts[0]
+                if len(closes) >= 3:
+                    return {"closes": closes[-6:], "bar_time": bar_time, "contract": secid}
+            except Exception:
+                continue
+        return None
+
+    def run(self):
+        while not self._stop_evt.is_set():
+            contract = ""
+            if self.contract_getter is not None:
+                try:
+                    contract = self.contract_getter() or ""
+                except Exception:
+                    contract = ""
+            try:
+                res = self._fetch_closes(contract)
+                if res:
+                    self.trend_down_fetched.emit(res)
+            except Exception:
+                pass
+            if self._stop_evt.wait(300):
+                break
+
+
 class MacroDataWorker(QThread):
     results_fetched = pyqtSignal(dict)
 
@@ -4166,6 +4232,10 @@ class ClockWindow(QWidget):
             "volume": "--",
             "open_interest": "--"
         }
+        # 120 分钟连跌提醒状态机：{locked, prev, last3}；_td_last_bar 去重同一根
+        self._td_state = _trend_down_initial_state()
+        self._td_last_bar = ""
+        self._td_booted = False
         self.gold_data = {
             "contract": "AU0",
             "price": "--",
@@ -4318,6 +4388,17 @@ class ClockWindow(QWidget):
         self.close_btn.clicked.connect(self.hide)
         top_bar.addWidget(self.close_btn)
         c_layout.addLayout(top_bar)
+
+        # 120 分钟连跌提醒横幅（主界面第一排）：默认隐藏，三连跌首次触发时显示
+        self.trend_bar = QLabel()
+        self.trend_bar.setAlignment(Qt.AlignCenter)
+        self.trend_bar.setWordWrap(True)
+        self.trend_bar.setVisible(False)
+        self.trend_bar.setStyleSheet(
+            "QLabel { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.5);"
+            " border-radius: 8px; padding: 4px 6px; color: #fca5a5;"
+            " font-family: 'Microsoft YaHei', sans-serif; font-size: 12px; font-weight: bold; }")
+        c_layout.addWidget(self.trend_bar)
 
         self.time_holiday_card = QWidget()
         self.time_holiday_card.setStyleSheet("QWidget { background-color: %s; border-radius: %dpx; border: 1px solid %s; }" % (AR_CARD, AR_RADIUS, AR_BORDER))
@@ -4509,6 +4590,7 @@ class ClockWindow(QWidget):
             ("slv", CommodityQuoteWorker, ("SLV", "美股实时聚合"), "data_fetched", "on_slv_data_updated"),
             ("btc", CommodityQuoteWorker, ("比特币", "加密货币实时聚合"), "data_fetched", "on_btc_data_updated"),
             ("macro", MacroDataWorker, (), "results_fetched", "on_macro_results_updated"),
+            ("td", TrendDownWorker, (lambda: getattr(self, "ag_contract", ""),), "trend_down_fetched", "on_trend_down_fetched"),
         ]
         for attr, ctor, args, sig, cb in quote_specs:
             worker = ctor(*args)
@@ -6074,6 +6156,55 @@ class ClockWindow(QWidget):
         self._stall_popup = _stall_popup_bump(self._stall_popup, time.time())
         self._stall_popup_save()
         return self._stall_popup
+
+    def _td_fmt(self, x):
+        return "%.1f" % safe_float(x, 0.0)
+
+    def _show_trend_bar(self, closes):
+        closes = list(closes or [])
+        if not closes:
+            return
+        self.trend_bar.setText("▼ 120分钟连跌3根，下行中　" +
+                               " / ".join(self._td_fmt(x) for x in closes[-3:]))
+        self.trend_bar.setVisible(True)
+
+    def _hide_trend_bar(self):
+        self.trend_bar.setVisible(False)
+
+    def on_trend_down_fetched(self, data):
+        try:
+            closes = list(data.get("closes") or [])
+            bar_time = str(data.get("bar_time") or "")
+            if len(closes) < 3:
+                return
+            if bar_time and bar_time == self._td_last_bar:
+                return  # 同一根尚未出新根，不重复喂
+            self._td_last_bar = bar_time
+            if not self._td_booted:
+                # 启动首轮：以当前序列建立基线；已在连跌段只显示横幅，不弹窗打扰
+                self._td_booted = True
+                fb = _falling_bars(closes)
+                self._td_state = {"locked": fb["trigger"], "prev": closes[-1],
+                                  "last3": fb["closes"] if fb["trigger"] else closes[-3:]}
+                if fb["trigger"]:
+                    self._show_trend_bar(fb["closes"])
+                return
+            res = _trend_down_feed(self._td_state, closes[-1])
+            self._td_state = res["state"]
+            if res["fire"]:
+                self._show_trend_bar(res["closes"])
+                play_remind_sound()
+                SilentTipDialog(
+                    "120分钟连跌提醒",
+                    "沪银(%s) 120分钟连跌3根，下行中，三根收盘 %s。" % (
+                        self.ag_contract, " / ".join(self._td_fmt(x) for x in res["closes"]))
+                ).exec_()
+            elif res["locked"]:
+                self._show_trend_bar(res["closes"] or self._td_state.get("last3"))
+            else:
+                self._hide_trend_bar()
+        except Exception:
+            pass
 
     def on_silver_data_updated(self, info):
         self.silver_data.update(info)
