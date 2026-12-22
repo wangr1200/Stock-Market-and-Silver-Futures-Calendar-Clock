@@ -1671,3 +1671,86 @@ def stall_weekly_text(report):
     else:
         lines.append("最差时段：样本不足")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 120分钟连跌提醒
+TREND_DOWN_BARS = 3
+# 回测参考（仅口径留档，不进主界面文案）：42 次，下一根跌 59.5%，平均 -0.185%
+
+
+def _valid_close(v):
+    f = safe_float(v, 0.0)
+    return f if f > 0 and math.isfinite(f) else None
+
+
+def falling_bars(closes, bars=TREND_DOWN_BARS):
+    """一段升序收盘价序列（最新在尾），判定最近 bars 根是否严格一根比一根低。
+
+    返回 {"trigger": bool, "closes": [三根(旧->新)]}；不足根、走平或走高不触发。
+    """
+    vals = [_valid_close(x) for x in (closes or [])]
+    vals = [v for v in vals if v is not None]
+    if len(vals) < bars:
+        return {"trigger": False, "closes": []}
+    last = vals[-bars:]
+    down = all(last[i + 1] < last[i] for i in range(len(last) - 1))
+    return {"trigger": down, "closes": last if down else []}
+
+
+def trend_down_initial_state():
+    """连跌提醒状态机初始态：{locked, prev, last3}。"""
+    return {"locked": False, "prev": None, "last3": []}
+
+
+def _tail_down_streak(last3):
+    """last3（旧->新）尾部连续严格走低的根数；走平/走高处断开。"""
+    if not last3:
+        return 0
+    n = 1
+    for i in range(len(last3) - 1, 0, -1):
+        if last3[i] < last3[i - 1]:
+            n += 1
+        else:
+            break
+    return n
+
+
+def trend_down_feed(state, close, bars=TREND_DOWN_BARS):
+    """喂入最新一根 120 分钟收盘价，推进连跌状态机。
+
+    - 维护最近 bars 根收盘 last3（旧->新）；满 bars 且严格一根比一根低即构成连跌。
+    - 最新一根 >= 前一根（走高/走平）：解锁重置，允许新一轮再触发；无效价不推进。
+    - 连跌成立且未锁定：首次触发，locked=True；已锁定不再重复提醒。
+    返回 {"fire", "closes", "streak", "locked", "state"}（state 为新副本）。
+    """
+    st = dict(state or {})
+    st.setdefault("locked", False)
+    st.setdefault("prev", None)
+    st.setdefault("last3", [])
+    c = _valid_close(close)
+    if c is None:
+        return {"fire": False, "closes": [], "streak": _tail_down_streak(st.get("last3") or []),
+                "locked": bool(st.get("locked")), "state": st}
+    prev = _valid_close(st.get("prev"))
+    last3 = list(st.get("last3") or [])
+    reset = prev is not None and c >= prev
+    if reset:
+        st["locked"] = False  # 走高或走平：重置解锁，断开旧序列
+        last3 = []
+    else:
+        last3.append(c)
+        last3 = last3[-bars:]
+    down = len(last3) >= bars and all(
+        last3[i + 1] < last3[i] for i in range(len(last3) - 1))
+    locked = bool(st.get("locked"))
+    fire = False
+    closes = []
+    if down and not locked:
+        fire = True
+        locked = True
+        closes = list(last3)
+    st["locked"] = locked
+    st["prev"] = c
+    st["last3"] = last3
+    return {"fire": fire, "closes": closes, "streak": _tail_down_streak(last3),
+            "locked": locked, "state": st}

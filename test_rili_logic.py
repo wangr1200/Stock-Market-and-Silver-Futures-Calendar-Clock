@@ -723,6 +723,36 @@ rep0 = L.stall_weekly_report([], now)
 check("周度空样本计数", rep0["count"] == 0)
 check("周度空文本", "上周无停滞信号样本" in L.stall_weekly_text(rep0))
 
+# ---- 120分钟连跌3根：序列判定 / 状态机触发 / 走高重置 / 不重复 ----
+check("序列连续三根走低", L.falling_bars([10005, 9947, 9894])["trigger"] is True
+      and L.falling_bars([10005, 9947, 9894])["closes"] == [10005, 9947, 9894])
+check("序列走高不触发", L.falling_bars([9894, 9947, 10005])["trigger"] is False)
+check("序列走平不算走低", L.falling_bars([100, 100, 99])["trigger"] is False)
+check("不足三根不触发", L.falling_bars([100, 99])["trigger"] is False)
+
+_st = L.trend_down_initial_state()
+_a = L.trend_down_feed(_st, 10005)
+check("首根不触发", _a["fire"] is False and _a["streak"] == 1)
+_b = L.trend_down_feed(_a["state"], 9947)
+check("第二根 streak=2", _b["fire"] is False and _b["streak"] == 2)
+_c = L.trend_down_feed(_b["state"], 9894)
+check("第三根走低触发", _c["fire"] is True and _c["locked"] is True
+      and _c["streak"] == 3 and _c["closes"] == [10005, 9947, 9894])
+_d = L.trend_down_feed(_c["state"], 9850)
+_e = L.trend_down_feed(_d["state"], 9800)
+check("触发后继续走低不重复弹", _e["fire"] is False and _e["locked"] is True)
+_f = L.trend_down_feed(_e["state"], 9900)
+check("走高重置解锁", _f["fire"] is False and _f["locked"] is False)
+_g = L.trend_down_feed(_f["state"], 9860)
+_h = L.trend_down_feed(_g["state"], 9820)
+_i = L.trend_down_feed(_h["state"], 9780)
+check("重置后新一轮三连跌再触发", _i["fire"] is True and _i["closes"] == [9860, 9820, 9780])
+_j = L.trend_down_feed(L.trend_down_initial_state(), 100)
+_k = L.trend_down_feed(_j["state"], 100)
+check("走平重置计数", _k["streak"] == 0 and _k["locked"] is False)
+_l = L.trend_down_feed(_c["state"], 0)
+check("无效价不推进", _l["fire"] is False and _l["streak"] == _c["streak"])
+
 
 print()
 if FAIL:
