@@ -210,6 +210,25 @@ check("缺值显--", L.snap_cell_value("15:00", "15:30", None) is None)
 check("时点边界已到", L.snap_slot_due("15:00", "15:00") is True)
 check("时点边界未到", L.snap_slot_due("15:00", "14:59") is False)
 
+# 时点分钟线确认：未生成不落存（不拿前一根冒充）；生成后取该根收盘价；已存错价窗口内可纠正
+_bars_missing = [("11:29", 10071.0), ("11:28", 10080.0)]
+check("分钟线缺失不落存", L.pick_slot_close("11:30", _bars_missing) is None)
+check("空bars不落存", L.pick_slot_close("11:30", []) is None)
+_bars_ready = [("11:29", 10071.0), ("11:30", 10052.0)]
+check("分钟线生成后存正确价", L.pick_slot_close("11:30", _bars_ready) == 10052.0)
+_bars_zero = [("11:30", 0.0)]
+check("目标分钟线零价不落存", L.pick_slot_close("11:30", _bars_zero) is None)
+# 错价纠正：10071 冒充价，确认收盘 10052，5 分钟内超容差 → 需纠正
+check("已存错价窗口内纠正", L.slot_price_needs_review(10071, 10052, 5) is True)
+check("窗口内吻合不纠正", L.slot_price_needs_review(10052, 10052, 5) is False)
+check("超复核窗口锁定不回改", L.slot_price_needs_review(10071, 10052, 12) is False)
+check("确认价缺失不纠正", L.slot_price_needs_review(10071, 0, 5) is False)
+check("确认价None不纠正", L.slot_price_needs_review(10071, None, 5) is False)
+check("无已存值可落存", L.slot_price_needs_review(0, 10052, 5) is True)
+check("未到点不复核", L.slot_price_needs_review(10071, 10052, -1) is False)
+check("距时点分钟数", L.slot_minutes_elapsed("11:30", "11:35") == 5)
+check("未到点分钟数为负", L.slot_minutes_elapsed("11:30", "11:25") == -5)
+
 print("== 2h 停滞 ==")
 _N = 1_000_000
 _W = L.STALL_WINDOW_SEC
