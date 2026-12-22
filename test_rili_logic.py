@@ -200,6 +200,16 @@ check("周末折叠快照格", L.snapshot_grid_visible(5) is False
 check("工作日展示快照格", L.snapshot_grid_visible(2) is True)
 check("节假日折叠快照格", L.snapshot_grid_visible(2, is_holiday=True) is False)
 
+# 界面快照格：未到时点显 --；已到显示当天价；缺值显 --（不沿用昨天/上一时点残留）
+check("15:00前未到显--", L.snap_cell_value("15:00", "14:00", 10147.0) is None)
+check("15:00后已到显示当天价", L.snap_cell_value("15:00", "15:30", 10147.0) == 10147.0)
+check("11:30前未到显--", L.snap_cell_value("11:30", "11:00", 10122.0) is None)
+check("11:30后已到显示当天价", L.snap_cell_value("11:30", "11:30", 10122.0) == 10122.0)
+check("09:00前未到显--", L.snap_cell_value("09:00", "08:30", 10109.0) is None)
+check("缺值显--", L.snap_cell_value("15:00", "15:30", None) is None)
+check("时点边界已到", L.snap_slot_due("15:00", "15:00") is True)
+check("时点边界未到", L.snap_slot_due("15:00", "14:59") is False)
+
 print("== 2h 停滞 ==")
 _N = 1_000_000
 _W = L.STALL_WINDOW_SEC
@@ -505,6 +515,11 @@ check("宏观30分钟内命中", _ma["hit"] and "CPI" in _ma["label"])
 check("宏观打乱理由", "信号易被打乱" in _ma["reason"])
 check("宏观无数据注明", L.stall_macro_alert([], _now)["reason"] == "宏观日历无数据")
 check("宏观窗外不命中", not L.stall_macro_alert(_evs, datetime.datetime(2026, 12, 20, 9, 0))["hit"])
+check("PCE在降级关键词内", "PCE" in L.STALL_IMPORTANT_KEYS)
+_pce_evs = [{"name": "美国PCE物价指数", "short": "美国PCE", "time": datetime.datetime(2026, 12, 20, 10, 15)}]
+_ma_pce = L.stall_macro_alert(_pce_evs, _now)
+check("PCE 30分钟内命中", _ma_pce["hit"] and "PCE" in _ma_pce["label"])
+check("PCE窗外不命中", not L.stall_macro_alert(_pce_evs, datetime.datetime(2026, 12, 20, 9, 0))["hit"])
 check("宏观降档A→B", L.stall_downgrade("A") == "B")
 check("宏观降档B→C", L.stall_downgrade("B") == "C")
 check("宏观降档C不变", L.stall_downgrade("C") == "C")

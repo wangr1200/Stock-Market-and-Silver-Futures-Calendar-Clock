@@ -379,6 +379,28 @@ def snapshot_grid_visible(weekday, is_holiday=False):
     return weekday < 5 and not is_holiday
 
 
+def snap_slot_due(slot, hhmm):
+    """该收盘时点在当前墙上时间是否已到（纯分钟比较；跨午夜槽位的昨日残留由日期新鲜度另行过滤）。"""
+    try:
+        slot_min = int(slot[:2]) * 60 + int(slot[3:5])
+        now_min = int(hhmm[:2]) * 60 + int(hhmm[3:5])
+        return slot_min <= now_min
+    except Exception:
+        return True
+
+
+def snap_cell_value(slot, hhmm, raw_price):
+    """界面快照格取值：时点已到且当日已采到收盘价才返回该价；未到或缺值返回 None（界面显 --）。
+
+    raw_price 须为已通过当日日期新鲜度校验的收盘价；本函数只定界面显示口径，
+    不参与夜盘对比基准的内部计算。"""
+    if raw_price is None:
+        return None
+    if not snap_slot_due(slot, hhmm):
+        return None
+    return raw_price
+
+
 # ---------------------------------------------------------------- 新鲜度
 def freshness_status(age_sec, market_open=True,
                      fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):
@@ -455,7 +477,7 @@ STALL_LEVEL_STEP = 100                 # 沪银整数关口档位(元)
 STALL_VOL_HOLD_SEC = 600               # 累计量连续不变满 10 分钟交易秒视为占位/无数据
 STALL_MACRO_WINDOW_MIN = 30            # 宏观预警：未来30分钟内重磅数据降档
 STALL_REPEAT_WINDOW_SEC = 2 * 3600    # 重复提醒：同方向再停滞满2h交易秒可再弹一次
-STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "FOMC", "利率决议")
+STALL_IMPORTANT_KEYS = ("非农", "NFP", "CPI", "PPI", "PCE", "FOMC", "利率决议")
 STALL_TREND_DEADBAND_PCT = 0.05  # 现价相对昨结 ±0.05% 内视为震荡（无趋势）
 STALL_TREND_MAX_HOURS = 4.0      # 顺势信号：趋势已持续超此时长(交易小时)不再弹，避免追高/追空
 STALL_MIN_CHANGE_PCT = 0.5       # 强顺势：当日涨跌幅绝对值低于此值(%)视为趋势太弱，不弹
