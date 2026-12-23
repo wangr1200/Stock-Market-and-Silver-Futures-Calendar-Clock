@@ -414,16 +414,26 @@ SLOT_REVIEW_WINDOW_MIN = 10
 SLOT_PRICE_TOLERANCE_PCT = 0.0005
 
 
+# 内盘期货新浪 1 分钟线开盘首根标签偏移：开盘时点首根不标槽位整点，而标到
+# 开盘后第一分钟（日盘 09:00 首根标 09:01；夜盘 21:00 首根标签待夜盘复核后补）。
+# 收盘时点（02:30/11:30/15:00）标签与槽位一致。精确标签缺失时按下列别名取开盘
+# 首根收盘，不向前取前一根冒充。
+SLOT_FALLBACK_LABELS = {"09:00": ["09:01"]}
+
+
 def pick_slot_close(slot, bars):
     """从标准化分钟线 bars=[(hhmm, price), ...] 取目标 slot 收盘价。
 
     仅当存在该时点分钟线时返回其收盘价；目标分钟线尚未生成（bars 只到前一根）
-    返回 None，不拿前一根分钟线冒充。"""
+    返回 None，不拿前一根分钟线冒充。开盘首根标签偏移时回退别名首根。"""
     if not slot:
         return None
+    label_map = {}
     for hhmm, price in bars or []:
-        if str(hhmm) == slot:
-            p = safe_float(price, 0.0)
+        label_map.setdefault(str(hhmm), price)
+    for label in [slot] + SLOT_FALLBACK_LABELS.get(slot, []):
+        if label in label_map:
+            p = safe_float(label_map[label], 0.0)
             return p if p > 0 else None
     return None
 
