@@ -1656,7 +1656,7 @@ class TradeLedgerDialog(QDialog):
     def init_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 14, 14, 14)
-        outer.setSpacing(12)
+        outer.setSpacing(8)
         self.setStyleSheet("QDialog { background-color: #f3f5f8; }")
 
         title = QLabel("期货交易台账")
@@ -1689,7 +1689,7 @@ class TradeLedgerDialog(QDialog):
 
         # 概览卡片
         grid = QHBoxLayout()
-        grid.setSpacing(8)
+        grid.setSpacing(24)
         def _wan(v):
             try:
                 return "%.2f万" % (float(v) / 10000.0)
@@ -1707,9 +1707,9 @@ class TradeLedgerDialog(QDialog):
         self.card_value_labels = []
         for name, val, color in cards:
             box = QWidget()
-            box.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:8px;padding:6px;")
+            box.setStyleSheet("background:transparent;border:none;")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(6, 4, 6, 4)
+            bl.setContentsMargins(2, 2, 2, 2)
             bl.setSpacing(2)
             n = QLabel(name)
             n.setStyleSheet("color:#6b7280;font-size:11px;border:none;background:transparent;")
@@ -1719,6 +1719,7 @@ class TradeLedgerDialog(QDialog):
             bl.addWidget(v)
             self.card_value_labels.append(v)
             grid.addWidget(box)
+        grid.addStretch(1)
         outer.addLayout(grid)
 
         # 成交复盘（基于成交记录平仓笔的统计快照）
@@ -1770,14 +1771,14 @@ class TradeLedgerDialog(QDialog):
             _w.setVisible(False)
         outer.addLayout(trade_head)
         self.trade_table = QTableWidget()
-        self.trade_table.setMinimumHeight(400)
         self.trade_table.setVisible(False)
+        self.trade_table.setMaximumHeight(0)
         self.all_trade_rows = []
         self.trade_headers = ["合约", "成交日期", "时段", "成交时刻", "买卖", "开平", "成交价", "手数", "手续费", "平仓盈亏"]
 
         self.trade_days.valueChanged.connect(self._refresh_trade)
         self._refresh_trade()
-        outer.addWidget(self.trade_table, 1)
+        outer.addWidget(self.trade_table)
 
         # 归档提醒
         rem_card = QWidget()
@@ -1799,6 +1800,39 @@ class TradeLedgerDialog(QDialog):
             rl.addLayout(row)
         outer.addWidget(rem_card)
 
+        # 行情提醒触发规则（仅说明，不触发操作）
+        rule_card = QWidget()
+        rule_card.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:10px;")
+        rw = QVBoxLayout(rule_card)
+        rw.setContentsMargins(10, 10, 10, 10)
+        rw.setSpacing(4)
+        rule_title = QLabel("行情提醒触发规则")
+        rule_title.setStyleSheet("color:#1f2937;font-size:13px;font-weight:bold;border:none;background:transparent;")
+        rw.addWidget(rule_title)
+        rules = [
+            ("顺势做多", "上涨趋势中 2 小时未创新低，且当日涨幅≥0.5%，提示做多"),
+            ("顺势做空", "下跌趋势中 2 小时未创新高，且当日跌幅≥0.5%，提示做空"),
+            ("双停滞", "2 小时既未创新高也未创新低，提示箱体压缩"),
+            ("箱体突破", "停滞箱体后现价上破/下破边沿，提示突破方向"),
+            ("平仓提醒", "信号后满 1 小时提醒看一眼，满 1.5 小时提醒最迟平"),
+            ("连跌提醒", "120 分钟线连续 3 根收盘走低，首次触发提示"),
+        ]
+        for tag, desc in rules:
+            row = QHBoxLayout()
+            tag_lbl = QLabel(tag)
+            tag_lbl.setStyleSheet("color:#1e4fa3;font-size:12px;font-weight:bold;border:none;background:transparent;min-width:64px;")
+            desc_lbl = QLabel(desc)
+            desc_lbl.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
+            row.addWidget(tag_lbl)
+            row.addWidget(desc_lbl)
+            row.addStretch()
+            rw.addLayout(row)
+        rule_note = QLabel("仅沪银；逆势/震荡、趋势超龄、当日涨跌不足 0.5% 不弹；同方向重复一次后不再提醒。")
+        rule_note.setWordWrap(True)
+        rule_note.setStyleSheet("color:#6b7280;font-size:11px;border:none;background:transparent;padding-top:2px;")
+        rw.addWidget(rule_note)
+        outer.addWidget(rule_card)
+
         tip = QLabel("说明：成交/平仓明细以 Google 台账为准；本面板为本地快照，新增记录把结算单或截图发到对话即可归档。")
         tip.setWordWrap(True)
         tip.setStyleSheet("color:#6b7280;font-size:12px;border-left:3px solid #c3d6ee;padding-left:10px;")
@@ -1818,6 +1852,7 @@ class TradeLedgerDialog(QDialog):
         btn_row.addWidget(open_btn)
         btn_row.addWidget(close_btn)
         outer.addLayout(btn_row)
+        outer.addStretch(1)
 
         # 打开期间定时同步主窗口 60 秒轮询回来的台账快照
         self.refresh_timer = QTimer(self)
