@@ -42,6 +42,7 @@ try:
         session_pnl_groups as _session_pnl_groups,
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
+        pick_current_lots as _pick_current_lots,
         commission_per_side as _commission_per_side,
         roundtrip_commission as _roundtrip_commission,
         pct_direction as _pct_direction,
@@ -91,6 +92,7 @@ except Exception:
         session_pnl_groups as _session_pnl_groups,
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
+        pick_current_lots as _pick_current_lots,
         commission_per_side as _commission_per_side,
         roundtrip_commission as _roundtrip_commission,
         pct_direction as _pct_direction,
@@ -887,8 +889,8 @@ def fetch_positions():
                 "side": "卖", "is_long": False, "avg_price": 0.0,
                 "pnl": None, "margin": None, "history": []}
     date, direction, night, day, night_has, day_has = latest
-    # 当前持仓取最新快照：夜盘列有记录（含清仓 0）优先夜盘，否则取日盘
-    lots = night if night_has else day
+    # 当前持仓取最新快照：日盘列（15:00）晚于夜盘列（02:30），日盘有记录优先日盘，否则回退夜盘
+    lots = _pick_current_lots(latest)
     rows = [(date, direction, lots, 0.0, "")]
     sell = lots if direction == "卖" else 0
     buy = lots if direction == "买" else 0
