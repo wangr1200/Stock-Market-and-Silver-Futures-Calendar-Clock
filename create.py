@@ -1641,26 +1641,26 @@ class TradeLedgerDialog(QDialog):
         table.setHorizontalHeaderLabels(headers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         table.verticalHeader().setDefaultSectionSize(22)
-        table.setStyleSheet("QTableWidget { background:#161b22;color:#e2e8f0;border:none;font-size:12px;gridline-color:#1f232b;selection-background-color:#1f232b;} QTableWidget::item { background:#161b22;color:#e2e8f0;} QTableWidget::item:selected { background:#1f232b;color:#38bdf8;} QHeaderView::section { background:#1f232b;color:#94a3b8;border:none;padding:4px; }")
+        table.setStyleSheet("QTableWidget { background:#ffffff;color:#1f2937;border:none;font-size:12px;gridline-color:#e5e7eb;selection-background-color:#dbe7f5;} QTableWidget::item { background:#ffffff;color:#1f2937;} QTableWidget::item:selected { background:#dbe7f5;color:#1e4fa3;} QHeaderView::section { background:#f3f5f8;color:#6b7280;border:none;padding:4px; }")
         table.setRowCount(len(rows))
         for i, row in enumerate(rows):
             for j, val in enumerate(row):
                 item = QTableWidgetItem(str(val))
-                item.setBackground(QBrush(QColor("#161b22")))
+                item.setBackground(QBrush(QColor("#ffffff")))
                 if col_colors and j in col_colors:
                     item.setForeground(QBrush(QColor(col_colors[j])))
                 else:
-                    item.setForeground(QBrush(QColor("#e2e8f0")))
+                    item.setForeground(QBrush(QColor("#1f2937")))
                 table.setItem(i, j, item)
 
     def init_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 14, 14, 14)
         outer.setSpacing(12)
-        self.setStyleSheet("QDialog { background-color: %s; }" % AR_BG)
+        self.setStyleSheet("QDialog { background-color: #f3f5f8; }")
 
         title = QLabel("期货交易台账")
-        title.setStyleSheet("color:#e2e8f0;font-size:16px;font-weight:bold;")
+        title.setStyleSheet("color:#1f2937;font-size:16px;font-weight:bold;")
         outer.addWidget(title)
 
         # 持仓汇总：读取主窗口拉取的 Google 台账持仓
@@ -1699,19 +1699,19 @@ class TradeLedgerDialog(QDialog):
         avail_v = _wan(fund.get("available")) if fund else "--"
         risk_v = str(fund.get("risk") or "--") if fund else "--"
         cards = [
-            ("客户权益", equity_v, "#38bdf8"),
-            ("可用资金", avail_v, "#e2e8f0"),
+            ("客户权益", equity_v, "#1e4fa3"),
+            ("可用资金", avail_v, "#1f2937"),
             ("持仓浮盈亏", _pnl_txt, "#ef4444" if _pnl >= 0 else "#22c55e"),
             ("风险度", risk_v, "#22c55e"),
         ]
         self.card_value_labels = []
         for name, val, color in cards:
             box = QWidget()
-            box.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;padding:10px;" % AR_BORDER)
+            box.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:10px;padding:10px;")
             bl = QVBoxLayout(box)
             bl.setContentsMargins(8, 6, 8, 6)
             n = QLabel(name)
-            n.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;")
+            n.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
             v = QLabel(val)
             v.setStyleSheet("color:%s;font-size:20px;font-weight:bold;border:none;background:transparent;" % color)
             bl.addWidget(n)
@@ -1722,23 +1722,23 @@ class TradeLedgerDialog(QDialog):
 
         # 成交复盘（基于成交记录平仓笔的统计快照）
         review_card = QWidget()
-        review_card.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;padding:10px;" % AR_BORDER)
+        review_card.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:10px;padding:10px;")
         rv = QVBoxLayout(review_card)
         rv.setContentsMargins(8, 6, 8, 6)
         rv_head = QHBoxLayout()
         self.review_title = QLabel("成交复盘")
-        self.review_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
+        self.review_title.setStyleSheet("color:#1f2937;font-size:13px;font-weight:bold;border:none;background:transparent;")
         rv_head.addWidget(self.review_title)
         rv_head.addStretch()
         rv.addLayout(rv_head)
         self.review_overview = QLabel("")
-        self.review_overview.setStyleSheet("color:#e2e8f0;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_overview.setStyleSheet("color:#1f2937;font-size:12px;border:none;background:transparent;padding:2px 0;")
         self.review_side = QLabel("")
-        self.review_side.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_side.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;padding:2px 0;")
         self.review_session = QLabel("")
-        self.review_session.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_session.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;padding:2px 0;")
         self.review_bucket = QLabel("")
-        self.review_bucket.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_bucket.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;padding:2px 0;")
         rv.addWidget(self.review_overview)
         rv.addWidget(self.review_side)
         rv.addWidget(self.review_session)
@@ -1748,19 +1748,19 @@ class TradeLedgerDialog(QDialog):
         # 成交记录（直接排在持仓汇总下方）
         trade_head = QHBoxLayout()
         self.trade_title = QLabel("成交记录")
-        self.trade_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
+        self.trade_title.setStyleSheet("color:#1f2937;font-size:13px;font-weight:bold;border:none;background:transparent;")
         trade_head.addWidget(self.trade_title)
         trade_head.addStretch()
         days_lbl = QLabel("近")
-        days_lbl.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;")
+        days_lbl.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
         self.trade_days = QSpinBox()
         self.trade_days.setRange(1, 99)
         self.trade_days.setValue(3)
         self.trade_days.setSingleStep(1)
         self.trade_days.setFixedWidth(64)
-        self.trade_days.setStyleSheet("QSpinBox { background:#161b22;color:#e2e8f0;border:1px solid %s;border-radius:6px;padding:2px 6px;}" % AR_BORDER)
+        self.trade_days.setStyleSheet("QSpinBox { background:#ffffff;color:#1f2937;border:1px solid #dce1e9;border-radius:6px;padding:2px 6px;}")
         days_unit = QLabel("天")
-        days_unit.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;")
+        days_unit.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
         trade_head.addWidget(days_lbl)
         trade_head.addWidget(self.trade_days)
         trade_head.addWidget(days_unit)
@@ -1780,18 +1780,18 @@ class TradeLedgerDialog(QDialog):
 
         # 归档提醒
         rem_card = QWidget()
-        rem_card.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;" % AR_BORDER)
+        rem_card.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:10px;")
         rl = QVBoxLayout(rem_card)
         rl.setContentsMargins(10, 10, 10, 10)
         rem_title = QLabel("定时归档提醒（云端任务运行中）")
-        rem_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
+        rem_title.setStyleSheet("color:#1f2937;font-size:13px;font-weight:bold;border:none;background:transparent;")
         rl.addWidget(rem_title)
         for t, desc in [("02:30", "夜盘收盘后，提醒归档夜盘成交/结算单"), ("11:30", "午盘休市后，提醒归档上午成交/结算单"), ("15:00", "日盘收盘后，提醒归档日盘成交/结算单")]:
             row = QHBoxLayout()
             time_lbl = QLabel(t)
-            time_lbl.setStyleSheet("color:#38bdf8;font-size:16px;font-weight:bold;border:none;background:transparent;min-width:70px;")
+            time_lbl.setStyleSheet("color:#1e4fa3;font-size:16px;font-weight:bold;border:none;background:transparent;min-width:70px;")
             desc_lbl = QLabel(desc)
-            desc_lbl.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;")
+            desc_lbl.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
             row.addWidget(time_lbl)
             row.addWidget(desc_lbl)
             row.addStretch()
@@ -1800,7 +1800,7 @@ class TradeLedgerDialog(QDialog):
 
         tip = QLabel("说明：成交/平仓明细以 Google 台账为准；本面板为本地快照，新增记录把结算单或截图发到对话即可归档。")
         tip.setWordWrap(True)
-        tip.setStyleSheet("color:#94a3b8;font-size:12px;border-left:3px solid rgba(56,189,248,0.35);padding-left:10px;")
+        tip.setStyleSheet("color:#6b7280;font-size:12px;border-left:3px solid #c3d6ee;padding-left:10px;")
         outer.addWidget(tip)
 
         # 按钮区
@@ -1808,11 +1808,11 @@ class TradeLedgerDialog(QDialog):
         btn_row.addStretch()
         open_btn = QPushButton("打开完整台账")
         open_btn.setCursor(Qt.PointingHandCursor)
-        open_btn.setStyleSheet("background-color:rgba(56,189,248,0.16);color:#38bdf8;border:1px solid rgba(56,189,248,0.35);border-radius:8px;padding:8px 16px;font-weight:bold;")
+        open_btn.setStyleSheet("background-color:#dbe7f5;color:#1e4fa3;border:1px solid #c3d6ee;border-radius:8px;padding:8px 16px;font-weight:bold;")
         open_btn.clicked.connect(self.open_ledger)
         close_btn = QPushButton("关闭")
         close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet("background-color:rgba(56,189,248,0.12);color:#e2e8f0;border:1px solid %s;border-radius:8px;padding:8px 16px;" % AR_BORDER)
+        close_btn.setStyleSheet("background-color:#f3f5f8;color:#1f2937;border:1px solid #dce1e9;border-radius:8px;padding:8px 16px;")
         close_btn.clicked.connect(self.reject)
         btn_row.addWidget(open_btn)
         btn_row.addWidget(close_btn)
