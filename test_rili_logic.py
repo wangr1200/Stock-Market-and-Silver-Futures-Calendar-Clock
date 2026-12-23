@@ -241,6 +241,12 @@ check("09:00与09:01都缺才不落存", L.pick_slot_close("09:00", [("08:59", 9
 _bars_open_zero = [("09:01", 0.0)]
 check("回退首根零价不落存", L.pick_slot_close("09:00", _bars_open_zero) is None)
 check("非开盘槽位无别名回退", L.pick_slot_close("11:30", [("09:01", 9949.0)]) is None)
+# 夜盘 21:00 开盘首根标 21:01，缺 21:00 标签时通用回退下一分钟首根收盘
+_bars_night_first = [("21:01", 9905.0)]
+check("21:00缺标签回退21:01首根", L.pick_slot_close("21:00", _bars_night_first) == 9905.0)
+_bars_night_both = [("21:00", 9890.0), ("21:01", 9905.0)]
+check("21:00精确标签优先", L.pick_slot_close("21:00", _bars_night_both) == 9890.0)
+check("21:00与21:01都缺才不落存", L.pick_slot_close("21:00", [("20:59", 9880.0)]) is None)
 # 错价纠正：10071 冒充价，确认收盘 10052，5 分钟内超容差 → 需纠正
 check("已存错价窗口内纠正", L.slot_price_needs_review(10071, 10052, 5) is True)
 check("窗口内吻合不纠正", L.slot_price_needs_review(10052, 10052, 5) is False)
