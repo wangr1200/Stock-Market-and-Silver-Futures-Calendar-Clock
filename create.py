@@ -38,7 +38,7 @@ try:
         safe_float, parse_trade_date as _parse_trade_date,
         normalize_ag_contract as _normalize_ag_contract,
         is_us_dst as _is_us_dst, is_eu_dst as _is_eu_dst,
-        session_lots as _session_lots, deal_time_key as _deal_time_key,
+        deal_time_key as _deal_time_key,
         session_pnl_groups as _session_pnl_groups,
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
@@ -89,7 +89,7 @@ except Exception:
         safe_float, parse_trade_date as _parse_trade_date,
         normalize_ag_contract as _normalize_ag_contract,
         is_us_dst as _is_us_dst, is_eu_dst as _is_eu_dst,
-        session_lots as _session_lots, deal_time_key as _deal_time_key,
+        deal_time_key as _deal_time_key,
         session_pnl_groups as _session_pnl_groups,
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
@@ -1735,20 +1735,6 @@ class TradeLedgerDialog(QDialog):
         self.pos_summary.setStyleSheet("color:#38bdf8;font-size:13px;font-weight:bold;border:none;background:transparent;padding:6px 2px;")
         outer.addWidget(self.pos_summary)
 
-        # 近10日持仓逐日明细（最新在上）
-        self.pos_hist_title = QLabel("近10日持仓")
-        self.pos_hist_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
-        outer.addWidget(self.pos_hist_title)
-        self.pos_hist_table = QTableWidget()
-        self.pos_hist_table.setColumnCount(6)
-        self.pos_hist_table.setHorizontalHeaderLabels(["日期", "买卖", "夜盘", "夜盘开/平", "日盘", "日盘开/平"])
-        self.pos_hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.pos_hist_table.verticalHeader().setDefaultSectionSize(24)
-        self.pos_hist_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.pos_hist_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.pos_hist_table.setStyleSheet("QTableWidget { background:#161b22;color:#e2e8f0;border:none;font-size:12px;gridline-color:#1f232b;} QTableWidget::item { background:#161b22;color:#e2e8f0;} QTableWidget::item:selected { background:#1f232b;color:#38bdf8;} QHeaderView::section { background:#1f232b;color:#94a3b8;border:none;padding:4px; }")
-        outer.addWidget(self.pos_hist_table)
-
         # 成交复盘（基于成交记录平仓笔的统计快照）
         review_card = QWidget()
         review_card.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;padding:10px;" % AR_BORDER)
@@ -1926,28 +1912,6 @@ class TradeLedgerDialog(QDialog):
         else:
             # 空仓时隐藏 0 手合计行
             self.pos_summary.setVisible(False)
-        history = remote.get("history") or []
-        try:
-            _deals = list(getattr(self.parent(), "remote_deals", []) or [])
-        except Exception:
-            _deals = []
-        deal_map = _session_lots(_deals)
-        def _h(v):
-            return str(v) if v else "—"
-        def _lots(d, sess):
-            sl, bl = deal_map.get((str(d).strip(), sess), (0, 0))
-            return "%d/%d" % (sl, bl) if (sl + bl) > 0 else "—"
-        hist_rows = [[str(d), str(s), _h(n), _lots(d, "夜盘"), _h(dd), _lots(d, "日盘")]
-                     for d, s, n, dd in reversed(history)]
-        if hist_rows:
-            self._fill_table(self.pos_hist_table, ["日期", "买卖", "夜盘", "夜盘开/平", "日盘", "日盘开/平"], hist_rows)
-            self.pos_hist_table.setFixedHeight(30 + len(hist_rows) * 24)
-            self.pos_hist_title.setVisible(True)
-            self.pos_hist_table.setVisible(True)
-        else:
-            # 无历史持仓记录时隐藏标题与空表
-            self.pos_hist_title.setVisible(False)
-            self.pos_hist_table.setVisible(False)
 
     def _refresh_trade(self):
         days = self.trade_days.value()
