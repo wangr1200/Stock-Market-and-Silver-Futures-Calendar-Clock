@@ -153,6 +153,12 @@ ch, clast = L.parse_positions([["日期", "买卖", "夜盘持仓", "日盘持�
                                ["20261216", "卖", "0", ""]])
 check("清仓0与未记可区分", clast == ("20261216", "卖", 0, 0, True, False))
 
+print("== 持仓手数选取 pick_current_lots（日盘优先，日盘空回退夜盘） ==")
+check("日夜盘都记取日盘", L.pick_current_lots(("20261223", "卖", 5, 1, True, True)) == 1)
+check("仅夜盘回退夜盘", L.pick_current_lots(nlast) == 9)
+check("仅日盘取日盘", L.pick_current_lots(plast) == 12)
+check("latest 为 None 返回 0", L.pick_current_lots(None) == 0)
+
 print("== 涨跌幅与颜色方向 ==")
 check("pct_change 涨", abs(L.pct_change(101, 100) - 1.0) < 1e-9)
 check("pct_change 跌", abs(L.pct_change(99, 100) + 1.0) < 1e-9)

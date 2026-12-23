@@ -254,6 +254,16 @@ def parse_positions(values):
     return history, latest
 
 
+def pick_current_lots(latest):
+    """从 parse_positions 的 latest 六元组取当前持仓手数。
+    日盘列（15:00 收盘快照）晚于夜盘列（02:30 收盘快照）：日盘有记录优先日盘，
+    日盘未记（空）再回退夜盘；latest 为 None 时返回 0。"""
+    if latest is None:
+        return 0
+    _date, _direction, night, day, _night_has, day_has = latest
+    return day if day_has else night
+
+
 def commission_per_side(rows):
     """rows: [(date, time, direction, fee)]；取买卖各自最新成交时刻那笔手续费。
     返回 {"buy_one": x|None, "sell_one": y|None}。"""
