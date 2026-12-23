@@ -1689,7 +1689,7 @@ class TradeLedgerDialog(QDialog):
 
         # 概览卡片
         grid = QHBoxLayout()
-        grid.setSpacing(10)
+        grid.setSpacing(8)
         def _wan(v):
             try:
                 return "%.2f万" % (float(v) / 10000.0)
@@ -1707,13 +1707,14 @@ class TradeLedgerDialog(QDialog):
         self.card_value_labels = []
         for name, val, color in cards:
             box = QWidget()
-            box.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:10px;padding:10px;")
+            box.setStyleSheet("background-color:#ffffff;border:1px solid #dce1e9;border-radius:8px;padding:6px;")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(8, 6, 8, 6)
+            bl.setContentsMargins(6, 4, 6, 4)
+            bl.setSpacing(2)
             n = QLabel(name)
-            n.setStyleSheet("color:#6b7280;font-size:12px;border:none;background:transparent;")
+            n.setStyleSheet("color:#6b7280;font-size:11px;border:none;background:transparent;")
             v = QLabel(val)
-            v.setStyleSheet("color:%s;font-size:20px;font-weight:bold;border:none;background:transparent;" % color)
+            v.setStyleSheet("color:%s;font-size:15px;font-weight:bold;border:none;background:transparent;" % color)
             bl.addWidget(n)
             bl.addWidget(v)
             self.card_value_labels.append(v)
