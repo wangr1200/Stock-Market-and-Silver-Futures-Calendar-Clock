@@ -430,6 +430,27 @@ check("下破箱体", L.stall_breakout(_box, 10320) == "down")
 check("箱体内不报", L.stall_breakout(_box, 10400) is None)
 check("刚贴上沿缓冲内不报", L.stall_breakout(_box, 10463) is None)
 check("坏箱体不报", L.stall_breakout(None, 10520) is None and L.stall_breakout(_box, 0) is None)
+
+# ---- 信号失效：反向突破区间另一边（long 破下沿 / short 破上沿）----
+check("做多信号下破下沿失效", L.stall_invalidated("long", _box, 10320) is True)
+check("做多信号上破上沿不失效", L.stall_invalidated("long", _box, 10520) is False)
+check("做多箱体内不失效", L.stall_invalidated("long", _box, 10400) is False)
+check("做空信号上破上沿失效", L.stall_invalidated("short", _box, 10520) is True)
+check("做空信号下破下沿不失效", L.stall_invalidated("short", _box, 10320) is False)
+check("做空箱体内不失效", L.stall_invalidated("short", _box, 10400) is False)
+check("失效坏箱体不报", L.stall_invalidated("long", None, 10320) is False
+      and L.stall_invalidated("short", _box, 0) is False)
+
+# ---- 伦敦银背离：外盘同窗口仍顺势走(未停滞) -> 降级 ----
+check("做多遇伦敦银创新低背离", L.stall_xag_diverge("long", {"enough": True, "low_stale": False})["diverge"] is True
+      and L.stall_xag_diverge("long", {"enough": True, "low_stale": False})["note"] == "伦敦银未停滞")
+check("做多遇伦敦银已停滞不背离", L.stall_xag_diverge("long", {"enough": True, "low_stale": True})["diverge"] is False)
+check("做空遇伦敦银创新高背离", L.stall_xag_diverge("short", {"enough": True, "high_stale": False})["diverge"] is True)
+check("做空遇伦敦银已停滞不背离", L.stall_xag_diverge("short", {"enough": True, "high_stale": True})["diverge"] is False)
+check("外盘数据不足不降级", L.stall_xag_diverge("long", {"enough": False})["diverge"] is False)
+check("外盘状态损坏不降级", L.stall_xag_diverge("short", None)["diverge"] is False)
+check("方向非法不背离", L.stall_xag_diverge("dual", {"enough": True})["diverge"] is False)
+
 _bpayload = L.stall_serialize(_ser, {"high", "low"}, 7200.0, "20261220", box={"high": 10460, "low": 10380, "trade_key": "20261220"})
 _bround = L.stall_restore(_bpayload, "20261220")
 check("箱体持久化往返", _bround is not None and _bround["box"]["high"] == 10460)
