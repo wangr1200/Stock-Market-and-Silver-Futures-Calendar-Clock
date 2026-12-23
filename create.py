@@ -1720,21 +1720,6 @@ class TradeLedgerDialog(QDialog):
             grid.addWidget(box)
         outer.addLayout(grid)
 
-        # 持仓汇总：读取主窗口拉取的 Google 台账持仓
-        pos_rows = []
-        for r in remote["rows"]:
-            try:
-                pos_rows.append((str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4] if len(r) > 4 else "")))
-            except Exception:
-                continue
-
-        self.pos_title = QLabel("当前持仓")
-        self.pos_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
-        outer.addWidget(self.pos_title)
-        self.pos_summary = QLabel("")
-        self.pos_summary.setStyleSheet("color:#38bdf8;font-size:13px;font-weight:bold;border:none;background:transparent;padding:6px 2px;")
-        outer.addWidget(self.pos_summary)
-
         # 成交复盘（基于成交记录平仓笔的统计快照）
         review_card = QWidget()
         review_card.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;padding:10px;" % AR_BORDER)
@@ -1885,9 +1870,6 @@ class TradeLedgerDialog(QDialog):
                         pnl += diff * DEFAULT_AG_MULTIPLIER * lots
                 except Exception:
                     pass
-        tot = int(remote["lots"])
-        sell = int(remote["sell"])
-        buy = int(remote["buy"])
         if len(self.card_value_labels) >= 4:
             self.card_value_labels[0].setText(_wan(fund.get("equity")) if fund else "--")
             self.card_value_labels[1].setText(_wan(fund.get("available")) if fund else "--")
@@ -1895,23 +1877,6 @@ class TradeLedgerDialog(QDialog):
             self.card_value_labels[2].setText(pnl_txt)
             self.card_value_labels[2].setStyleSheet("color:%s;font-size:20px;font-weight:bold;border:none;background:transparent;" % ("#ef4444" if pnl >= 0 else "#22c55e"))
             self.card_value_labels[3].setText(str(fund.get("risk") or "--") if fund else "--")
-        _cur_ag = _normalize_ag_contract(getattr(self, "ag_contract", ""))
-        ag_tag = "主力" if _cur_ag == DEFAULT_AG_CONTRACT else ("ag" + _cur_ag[2:].lower())
-        if tot > 0:
-            if buy == 0:
-                self.pos_title.setText("当前持仓（%s · %d手空单）" % (ag_tag, sell))
-            else:
-                self.pos_title.setText("当前持仓（%s · 空%d手 / 多%d手）" % (ag_tag, sell, buy))
-            self.pos_title.setVisible(True)
-        else:
-            # 空仓时隐藏持仓标题
-            self.pos_title.setVisible(False)
-        if tot > 0:
-            self.pos_summary.setText("合计持仓 %d 手　|　空单 %d 手　|　多单 %d 手　|　盯市盈亏合计 %s" % (tot, sell, buy, ("%+.2f" % pnl)))
-            self.pos_summary.setVisible(True)
-        else:
-            # 空仓时隐藏 0 手合计行
-            self.pos_summary.setVisible(False)
 
     def _refresh_trade(self):
         days = self.trade_days.value()
