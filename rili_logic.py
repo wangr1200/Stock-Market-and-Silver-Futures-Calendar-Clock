@@ -968,6 +968,43 @@ def stall_breakout(box, price, buffer_pct=STALL_BREAKOUT_BUFFER_PCT):
     return None
 
 
+def stall_invalidated(direction, box, price, buffer_pct=STALL_BREAKOUT_BUFFER_PCT):
+    """顺势信号失效：价格反向突破触发时 2h 区间的另一边。
+
+    direction: long(做多)/short(做空)。long 失效=下破区间下沿；short 失效=上破区间上沿。
+    box: {high, low}；price 现价。返回 True 表示反向破位、信号失效。
+    """
+    brk = stall_breakout(box, price, buffer_pct)
+    if brk is None:
+        return False
+    if direction == "long":
+        return brk == "down"
+    if direction == "short":
+        return brk == "up"
+    return False
+
+
+def stall_xag_diverge(direction, ext_status):
+    """伦敦银背离判定：沪银停滞信号时，伦敦银同窗口内仍顺势走（未停滞）。
+
+    long 做多：伦敦银低点未停滞（仍在创新低）-> 背离；
+    short 做空：伦敦银高点未停滞（仍在创新高）-> 背离。
+    ext_status 为 stall_status(伦敦银序列) 的结果 dict；数据不足/缺字段不降级。
+    返回 {"diverge": bool, "note": str|None}。
+    """
+    if not isinstance(ext_status, dict) or not ext_status.get("enough"):
+        return {"diverge": False, "note": None}
+    if direction == "long":
+        still_moving = not ext_status.get("low_stale", True)
+    elif direction == "short":
+        still_moving = not ext_status.get("high_stale", True)
+    else:
+        return {"diverge": False, "note": None}
+    if still_moving:
+        return {"diverge": True, "note": "伦敦银未停滞"}
+    return {"diverge": False, "note": None}
+
+
 def stall_log_append(records, rec, cap=STALL_LOG_CAP):
     """触发记录追加并截断到最近 cap 条；records 非 list 时从空开始。"""
     out = list(records) if isinstance(records, list) else []
