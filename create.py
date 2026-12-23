@@ -43,6 +43,7 @@ try:
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
         pick_current_lots as _pick_current_lots,
+        deal_review_stats as _deal_review_stats,
         commission_per_side as _commission_per_side,
         roundtrip_commission as _roundtrip_commission,
         pct_direction as _pct_direction,
@@ -93,6 +94,7 @@ except Exception:
         night_session_label as _night_session_label,
         parse_positions as _parse_positions,
         pick_current_lots as _pick_current_lots,
+        deal_review_stats as _deal_review_stats,
         commission_per_side as _commission_per_side,
         roundtrip_commission as _roundtrip_commission,
         pct_direction as _pct_direction,
@@ -1747,6 +1749,31 @@ class TradeLedgerDialog(QDialog):
         self.pos_hist_table.setStyleSheet("QTableWidget { background:#161b22;color:#e2e8f0;border:none;font-size:12px;gridline-color:#1f232b;} QTableWidget::item { background:#161b22;color:#e2e8f0;} QTableWidget::item:selected { background:#1f232b;color:#38bdf8;} QHeaderView::section { background:#1f232b;color:#94a3b8;border:none;padding:4px; }")
         outer.addWidget(self.pos_hist_table)
 
+        # 成交复盘（基于成交记录平仓笔的统计快照）
+        review_card = QWidget()
+        review_card.setStyleSheet("background-color:#161b22;border:1px solid %s;border-radius:10px;padding:10px;" % AR_BORDER)
+        rv = QVBoxLayout(review_card)
+        rv.setContentsMargins(8, 6, 8, 6)
+        rv_head = QHBoxLayout()
+        self.review_title = QLabel("成交复盘")
+        self.review_title.setStyleSheet("color:#e2e8f0;font-size:13px;font-weight:bold;border:none;background:transparent;")
+        rv_head.addWidget(self.review_title)
+        rv_head.addStretch()
+        rv.addLayout(rv_head)
+        self.review_overview = QLabel("")
+        self.review_overview.setStyleSheet("color:#e2e8f0;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_side = QLabel("")
+        self.review_side.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_session = QLabel("")
+        self.review_session.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        self.review_bucket = QLabel("")
+        self.review_bucket.setStyleSheet("color:#94a3b8;font-size:12px;border:none;background:transparent;padding:2px 0;")
+        rv.addWidget(self.review_overview)
+        rv.addWidget(self.review_side)
+        rv.addWidget(self.review_session)
+        rv.addWidget(self.review_bucket)
+        outer.addWidget(review_card)
+
         # 成交记录（直接排在持仓汇总下方）
         trade_head = QHBoxLayout()
         self.trade_title = QLabel("成交记录")
@@ -1848,6 +1875,7 @@ class TradeLedgerDialog(QDialog):
         try:
             remote, fund, deals = self._read_remote()
             self.all_trade_rows = deals
+            self._refresh_review(deals)
             self._refresh_trade()
             self._refresh_overview(remote, fund)
         except Exception as e:
@@ -1939,6 +1967,67 @@ class TradeLedgerDialog(QDialog):
             kept = list(self.all_trade_rows)
         self._fill_table(self.trade_table, self.trade_headers, kept)
         self.trade_title.setText("成交记录（近%d天 · %d 笔）" % (days, len(kept)))
+
+    @staticmethod
+    def _review_fmt_pnl(v):
+        if v is None:
+            return "--"
+        return ("+%s" % format(round(v), ",")) if v >= 0 else format(round(v), ",")
+
+    @staticmethod
+    def _review_fmt_rate(w):
+        return "--" if w is None else "%d%%" % round(w * 100)
+
+    def _refresh_review(self, deals):
+        """从成交记录平仓笔计算复盘统计，回填复盘卡片标签。"""
+        rows = []
+        for d in deals or []:
+            try:
+                oc = str(d[5]).strip()
+                if oc in ("平今", "平昨", "平"):
+                    rows.append((str(d[1]).strip(), str(d[2]).strip(),
+                                 str(d[4]).strip(), safe_float(d[7], 0.0),
+                                 safe_float(d[9], None)))
+            except Exception:
+                continue
+        stats = _deal_review_stats(rows)
+        n = stats["n"]
+        if n == 0:
+            self.review_title.setText("成交复盘")
+            self.review_overview.setText("暂无平仓记录")
+            self.review_side.setText("")
+            self.review_session.setText("")
+            self.review_bucket.setText("")
+            return
+        self.review_title.setText("成交复盘（%d 笔平仓）" % n)
+        self.review_overview.setText(
+            "累计盈亏 %s　单笔期望 %s　胜率 %s　最大盈 %s　最大亏 %s" % (
+                self._review_fmt_pnl(stats["total_pnl"]),
+                self._review_fmt_pnl(stats["avg_pnl"]),
+                self._review_fmt_rate(stats["win_rate"]),
+                self._review_fmt_pnl(stats["max_win"]),
+                self._review_fmt_pnl(stats["max_loss"])))
+
+        def _side(key, label):
+            g = stats["by_side"].get(key)
+            if not g or g["n"] == 0:
+                return "%s 0笔" % label
+            return "%s %d笔 盈亏 %s 胜率 %s" % (
+                label, g["n"], self._review_fmt_pnl(g["pnl"]),
+                self._review_fmt_rate(g["win_rate"]))
+        self.review_side.setText("　｜　".join([_side("买", "多"), _side("卖", "空")]))
+
+        def _ses(key, label):
+            g = stats["by_session"].get(key)
+            if not g or g["n"] == 0:
+                return "%s 0笔" % label
+            return "%s %d笔 盈亏 %s 胜率 %s" % (
+                label, g["n"], self._review_fmt_pnl(g["pnl"]),
+                self._review_fmt_rate(g["win_rate"]))
+        self.review_session.setText("　｜　".join([_ses("日盘", "日盘"), _ses("夜盘", "夜盘")]))
+
+        b = stats["buckets"]
+        self.review_bucket.setText("分档：盈利 %d　小亏 %d　大亏 %d" % (b["盈利"], b["小亏"], b["大亏"]))
 
     def closeEvent(self, event):
         try:

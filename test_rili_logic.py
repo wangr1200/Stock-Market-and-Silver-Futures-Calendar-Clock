@@ -769,6 +769,44 @@ _l = L.trend_down_feed(_c["state"], 0)
 check("无效价不推进", _l["fire"] is False and _l["streak"] == _c["streak"])
 
 
+# ---- 成交复盘统计 deal_review_stats ----
+_rev_empty = L.deal_review_stats([])
+check("复盘空样本 n=0", _rev_empty["n"] == 0)
+check("复盘空样本比率/极值为 None", _rev_empty["win_rate"] is None and
+      _rev_empty["avg_pnl"] is None and _rev_empty["max_win"] is None and
+      _rev_empty["max_loss"] is None)
+
+_rev_rows = [
+    ("20261223", "日盘", "买", 1, 885.0),
+    ("20261223", "日盘", "卖", 1, -390.0),
+    ("20261223", "夜盘", "买", 1, 1575.0),
+    ("20261223", "夜盘", "卖", 1, -615.0),
+    ("20261223", "日盘", "买", 1, 0.0),
+]
+_rev = L.deal_review_stats(_rev_rows)
+check("复盘总笔数=5", _rev["n"] == 5)
+check("复盘累计盈亏=1455", abs(_rev["total_pnl"] - 1455.0) < 1e-6)
+check("复盘盈利2/亏损2/持平1", _rev["win"] == 2 and _rev["loss"] == 2 and _rev["flat"] == 1)
+check("复盘胜率=0.4", abs(_rev["win_rate"] - 0.4) < 1e-6)
+check("复盘单笔期望=291", abs(_rev["avg_pnl"] - 291.0) < 1e-6)
+check("复盘最大盈=1575 最大亏=-615", _rev["max_win"] == 1575.0 and _rev["max_loss"] == -615.0)
+check("复盘买方向 n=3 盈亏=2460", _rev["by_side"]["买"]["n"] == 3 and
+      abs(_rev["by_side"]["买"]["pnl"] - 2460.0) < 1e-6)
+check("复盘卖方向 n=2 盈亏=-1005", _rev["by_side"]["卖"]["n"] == 2 and
+      abs(_rev["by_side"]["卖"]["pnl"] - (-1005.0)) < 1e-6)
+check("复盘日盘 n=3 盈亏=495", _rev["by_session"]["日盘"]["n"] == 3 and
+      abs(_rev["by_session"]["日盘"]["pnl"] - 495.0) < 1e-6)
+check("复盘夜盘 n=2 盈亏=960", _rev["by_session"]["夜盘"]["n"] == 2 and
+      abs(_rev["by_session"]["夜盘"]["pnl"] - 960.0) < 1e-6)
+check("复盘分档 盈利2/小亏1/大亏1", _rev["buckets"] == {"盈利": 2, "小亏": 1, "大亏": 1})
+
+_rev_bad = L.deal_review_stats([
+    ("", "日盘", "买", 1, None),
+    ("", "夜盘", "卖", 1, "abc"),
+])
+check("复盘脏盈亏行被跳过", _rev_bad["n"] == 0)
+
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))
