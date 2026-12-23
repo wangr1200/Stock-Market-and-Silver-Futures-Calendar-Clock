@@ -424,24 +424,40 @@ SLOT_REVIEW_WINDOW_MIN = 10
 SLOT_PRICE_TOLERANCE_PCT = 0.0005
 
 
-# 内盘期货新浪 1 分钟线开盘首根标签偏移：开盘时点首根不标槽位整点，而标到
-# 开盘后第一分钟（日盘 09:00 首根标 09:01；夜盘 21:00 首根标签待夜盘复核后补）。
-# 收盘时点（02:30/11:30/15:00）标签与槽位一致。精确标签缺失时按下列别名取开盘
-# 首根收盘，不向前取前一根冒充。
+# 内盘期货新浪 1 分钟线开盘首根标签偏移：开盘时点首根不标槽位整点，而标到开盘后
+# 第一分钟（日盘 09:00→09:01、夜盘 21:00→21:01）；收盘时点（02:30/11:30/15:00）
+# 标签与槽位一致。精确标签缺失时通用回退到下一分钟首根收盘，不向前取前一根冒充。
+# 下列别名表为历史遗留的静态额外回退，保留兼容。
 SLOT_FALLBACK_LABELS = {"09:00": ["09:01"]}
+
+
+def _next_hhmm(slot):
+    """slot(hh:mm) 加一分钟后的 hh:mm；解析失败返回 None。"""
+    try:
+        m = int(slot[:2]) * 60 + int(slot[3:5])
+        h, mm = divmod(m + 1, 60)
+        return "%02d:%02d" % (h, mm)
+    except Exception:
+        return None
 
 
 def pick_slot_close(slot, bars):
     """从标准化分钟线 bars=[(hhmm, price), ...] 取目标 slot 收盘价。
 
     仅当存在该时点分钟线时返回其收盘价；目标分钟线尚未生成（bars 只到前一根）
-    返回 None，不拿前一根分钟线冒充。开盘首根标签偏移时回退别名首根。"""
+    返回 None，不拿前一根分钟线冒充。开盘首根标签偏移（整点→下一分钟）时，
+    通用回退到下一分钟首根收盘，再走静态别名表。"""
     if not slot:
         return None
     label_map = {}
     for hhmm, price in bars or []:
         label_map.setdefault(str(hhmm), price)
-    for label in [slot] + SLOT_FALLBACK_LABELS.get(slot, []):
+    candidates = [slot]
+    nxt = _next_hhmm(slot)
+    if nxt:
+        candidates.append(nxt)
+    candidates.extend(SLOT_FALLBACK_LABELS.get(slot, []))
+    for label in candidates:
         if label in label_map:
             p = safe_float(label_map[label], 0.0)
             return p if p > 0 else None
