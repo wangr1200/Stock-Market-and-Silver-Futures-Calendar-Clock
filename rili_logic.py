@@ -1774,3 +1774,99 @@ def trend_down_feed(state, close, bars=TREND_DOWN_BARS):
     st["last3"] = last3
     return {"fire": fire, "closes": closes, "streak": _tail_down_streak(last3),
             "locked": locked, "state": st}
+
+
+# ---------------------------------------------------------------- 成交复盘统计
+def _review_bucket():
+    return {"n": 0, "pnl": 0.0, "win": 0, "loss": 0, "flat": 0}
+
+
+def _review_view(b):
+    return {"n": b["n"], "pnl": round(b["pnl"], 2), "win": b["win"],
+            "loss": b["loss"], "win_rate": (b["win"] / b["n"]) if b["n"] else None}
+
+
+def deal_review_stats(close_rows, small_loss=500.0):
+    """成交复盘统计：基于平仓笔归一化行。
+
+    close_rows: [(date, session, side, lots, pnl), ...]；缺盈亏/脏行跳过。
+      side   买/卖；session 日盘/夜盘。
+    small_loss: 小亏区间 [-small_loss, 0)，小于该值计为大亏。
+    返回总览、方向分组、时段分组、盈亏区间分档；样本为空时比率/极值为 None。
+    """
+    total = _review_bucket()
+    by_side = {"买": _review_bucket(), "卖": _review_bucket()}
+    by_session = {"日盘": _review_bucket(), "夜盘": _review_bucket()}
+    buckets = {"盈利": 0, "小亏": 0, "大亏": 0}
+    max_win = None
+    max_loss = None
+
+    for row in close_rows or []:
+        try:
+            session = str(row[1]).strip() or "未知"
+            side = str(row[2]).strip()
+            pnl = safe_float(row[4], None)
+        except Exception:
+            continue
+        if pnl is None:
+            continue
+        if side not in ("买", "卖"):
+            side = "未知"
+        if session not in ("日盘", "夜盘"):
+            session = "未知"
+
+        total["n"] += 1
+        total["pnl"] += pnl
+        if pnl > 0:
+            total["win"] += 1
+        elif pnl < 0:
+            total["loss"] += 1
+        else:
+            total["flat"] += 1
+
+        sg = by_side.setdefault(side, _review_bucket())
+        sg["n"] += 1
+        sg["pnl"] += pnl
+        if pnl > 0:
+            sg["win"] += 1
+        elif pnl < 0:
+            sg["loss"] += 1
+        else:
+            sg["flat"] += 1
+
+        eg = by_session.setdefault(session, _review_bucket())
+        eg["n"] += 1
+        eg["pnl"] += pnl
+        if pnl > 0:
+            eg["win"] += 1
+        elif pnl < 0:
+            eg["loss"] += 1
+        else:
+            eg["flat"] += 1
+
+        if pnl > 0:
+            buckets["盈利"] += 1
+        elif pnl < -small_loss:
+            buckets["大亏"] += 1
+        elif pnl == 0:
+            pass  # 持平笔不计入盈亏区间桶（已计入 total.flat）
+        else:
+            buckets["小亏"] += 1
+
+        if max_win is None or pnl > max_win:
+            max_win = pnl
+        if max_loss is None or pnl < max_loss:
+            max_loss = pnl
+
+    return {
+        "n": total["n"],
+        "total_pnl": round(total["pnl"], 2),
+        "avg_pnl": (round(total["pnl"] / total["n"], 2) if total["n"] else None),
+        "win": total["win"], "loss": total["loss"], "flat": total["flat"],
+        "win_rate": (total["win"] / total["n"]) if total["n"] else None,
+        "max_win": max_win,
+        "max_loss": max_loss,
+        "by_side": {k: _review_view(v) for k, v in by_side.items()},
+        "by_session": {k: _review_view(v) for k, v in by_session.items()},
+        "buckets": buckets,
+    }
