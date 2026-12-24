@@ -63,6 +63,7 @@ try:
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
         stall_grade as _stall_grade, stall_breakout as _stall_breakout,
         stall_invalidated as _stall_invalidated, stall_xag_diverge as _stall_xag_diverge,
+        stall_xag_market_closed as _stall_xag_market_closed,
         stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
         stall_review_summary as _stall_review_summary,
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
@@ -115,6 +116,7 @@ except Exception:
         stall_serialize as _stall_serialize, stall_restore as _stall_restore,
         stall_grade as _stall_grade, stall_breakout as _stall_breakout,
         stall_invalidated as _stall_invalidated, stall_xag_diverge as _stall_xag_diverge,
+        stall_xag_market_closed as _stall_xag_market_closed,
         stall_log_append as _stall_log_append, stall_outcome as _stall_outcome,
         stall_review_summary as _stall_review_summary,
         stall_review_due as _stall_review_due, stall_review_text as _stall_review_text,
@@ -5785,13 +5787,23 @@ class ClockWindow(QWidget):
                 g["reasons"].append(tr["reason"])
             g["trend"] = tr["trend"]
             g["grade"] = _stall_trend_adjust(g["grade"], tr["trend"])
-            # 伦敦银背离：外盘同2h内仍顺势走(未停滞) -> 降一级，注明「伦敦银未停滞」
+            # 伦敦银背离：外盘同2h内仍顺势走(未停滞) -> 降一级；外盘休市/定格时跳过背离，不拿停滞价判断
             try:
-                _xst = _stall_status(self._xag_series, time.time(),
-                                      window=self._stall_cfg["window_sec"])
-                _xd = _stall_xag_diverge(direction, _xst)
+                _xts = self.xag_data.get("_fetched_at") if hasattr(self, "xag_data") else None
+                _xag_age = (time.time() - float(_xts)) if _xts else None
+                _closed = _stall_xag_market_closed(self._xag_series, _xag_age)
+                if _closed["closed"]:
+                    _xd = {"diverge": False, "note": None}
+                    g["xag_closed"] = True
+                    g["reasons"].append("外盘休市，背离未判")
+                else:
+                    _xst = _stall_status(self._xag_series, time.time(),
+                                          window=self._stall_cfg["window_sec"])
+                    _xd = _stall_xag_diverge(direction, _xst)
+                    g["xag_closed"] = False
             except Exception:
                 _xd = {"diverge": False, "note": None}
+                g["xag_closed"] = False
             g["xag_diverge"] = bool(_xd["diverge"])
             if _xd["diverge"]:
                 g["grade"] = _stall_downgrade(g["grade"])
@@ -5834,7 +5846,8 @@ class ClockWindow(QWidget):
             return ""
 
     def _stall_log_record(self, direction, grade, score, reasons, price, high, low,
-                          session="", source="", trend="", xag_diverge=False):
+                          session="", source="", trend="", xag_diverge=False,
+                          xag_closed=False):
         """触发记录追加到 stall_log.json（最近500条），供事后复盘等级含金量。"""
         try:
             path = os.path.join(CONFIG_DIR, "stall_log.json")
@@ -5859,6 +5872,7 @@ class ClockWindow(QWidget):
                        "open_interest": safe_float(self.silver_data.get("open_interest"), 0.0),
                        "xau_chg_pct": safe_float(str(self.xau_data.get("change_pct", "")).replace("%", ""), 0.0) if hasattr(self, "xau_data") else None,
                        "xag_diverge": bool(xag_diverge),
+                       "xag_closed": bool(xag_closed),
                        "trend_hours": (self._trend_since and (self._stall_acc.get("AG", 0.0) - self._trend_since.get("acc", 0.0)) / 3600.0) if getattr(self, "_trend_since", None) else None,
                    },
                    "outcome_1h": None, "outcome_4h": None, "outcome_tag": None,
@@ -6137,7 +6151,8 @@ class ClockWindow(QWidget):
                                        session=g.get("session", cur_session),
                                        source=g.get("source", cur_source),
                                        trend=g.get("trend", ""),
-                                       xag_diverge=g.get("xag_diverge", False))
+                                       xag_diverge=g.get("xag_diverge", False),
+                                       xag_closed=g.get("xag_closed", False))
             else:
                 alerted.add("high")
                 hp = self._stall_fmt(st["high_price"])
@@ -6154,7 +6169,8 @@ class ClockWindow(QWidget):
                                        session=g.get("session", cur_session),
                                        source=g.get("source", cur_source),
                                        trend=g.get("trend", ""),
-                                       xag_diverge=g.get("xag_diverge", False))
+                                       xag_diverge=g.get("xag_diverge", False),
+                                       xag_closed=g.get("xag_closed", False))
             # 收盘前警告：距本时段收盘不足1小时，利润窗口不够，隔段跳空风险自担
             try:
                 _t = now_cn().replace(tzinfo=None)

@@ -457,6 +457,21 @@ check("外盘数据不足不降级", L.stall_xag_diverge("long", {"enough": Fals
 check("外盘状态损坏不降级", L.stall_xag_diverge("short", None)["diverge"] is False)
 check("方向非法不背离", L.stall_xag_diverge("dual", {"enough": True})["diverge"] is False)
 
+# ---- 外盘休市/定格判定：数据陈旧或价格长时间不动 -> 跳过背离 ----
+_flat = [(1000.0, 51.46), (1060.0, 51.46), (1120.0, 51.46)]
+_move = [(1000.0, 51.40), (1060.0, 51.50), (1120.0, 51.46)]
+check("从未拿到价判休市", L.stall_xag_market_closed([], None)["closed"] is True
+      and L.stall_xag_market_closed([], None)["reason"] == "外盘无数据")
+check("数据超120s未刷新判休市", L.stall_xag_market_closed(_flat, 180.0)["closed"] is True
+      and L.stall_xag_market_closed(_flat, 180.0)["reason"] == "外盘数据陈旧")
+check("价格长时间不动判定格", L.stall_xag_market_closed(_flat, 10.0)["closed"] is True
+      and L.stall_xag_market_closed(_flat, 10.0)["reason"] == "外盘价格定格")
+check("价格在动不判休市", L.stall_xag_market_closed(_move, 10.0)["closed"] is False)
+check("新鲜但序列为空不判休市", L.stall_xag_market_closed([], 10.0)["closed"] is False)
+check("样本不足不按定格判休市", L.stall_xag_market_closed([(1.0, 51.46), (2.0, 51.46)], 10.0)["closed"] is False)
+check("年龄损坏判休市", L.stall_xag_market_closed(_flat, "abc")["closed"] is True)
+check("陈旧边界120s内不判陈旧", L.stall_xag_market_closed(_move, 120.0)["closed"] is False)
+
 _bpayload = L.stall_serialize(_ser, {"high", "low"}, 7200.0, "20261220", box={"high": 10460, "low": 10380, "trade_key": "20261220"})
 _bround = L.stall_restore(_bpayload, "20261220")
 check("箱体持久化往返", _bround is not None and _bround["box"]["high"] == 10460)
