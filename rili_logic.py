@@ -575,6 +575,10 @@ STALL_TREND_DEADBAND_PCT = 0.05  # 现价相对昨结 ±0.05% 内视为震荡（
 STALL_TREND_MAX_HOURS = 4.0      # 顺势信号：趋势已持续超此时长(交易小时)不再弹，避免追高/追空
 STALL_MIN_CHANGE_PCT = 0.5       # 强顺势：当日涨跌幅绝对值低于此值(%)视为趋势太弱，不弹
 STALL_DIR_MIN_SAMPLE = 3         # 弹窗展示方向历史胜率的最少结案样本数
+# 外盘(伦敦银)休市/定格判定：只看新鲜度与价格变化，不硬编码日期
+XAG_CLOSED_FETCH_MAX_AGE = 120.0   # 超 120s 没刷新到新价，视为外盘休市/定格
+XAG_CLOSED_FLAT_TOL_PCT = 0.02     # 序列内报价波动 ≤0.02% 视为长时间不动
+XAG_CLOSED_MIN_SAMPLE = 3           # 判价格定格所需最少有效报价点数
 
 
 def ag_trade_key(now_dt):
@@ -1019,6 +1023,39 @@ def stall_xag_diverge(direction, ext_status):
     if still_moving:
         return {"diverge": True, "note": "伦敦银未停滞"}
     return {"diverge": False, "note": None}
+
+
+def stall_xag_market_closed(series, fetched_age_sec,
+                           flat_tol_pct=XAG_CLOSED_FLAT_TOL_PCT,
+                           fetch_max_age=XAG_CLOSED_FETCH_MAX_AGE,
+                           min_sample=XAG_CLOSED_MIN_SAMPLE):
+    """判定伦敦银外盘是否休市/价格定格（不按日期硬编码）。
+
+    依据两条可观测信号，任一成立即视为休市：
+      1) 数据陈旧：行情戳距现在超过 fetch_max_age 秒，或从未拿到价；
+      2) 价格定格：序列内有效报价在 flat_tol_pct 内长时间不动。
+    series: [(ts, price)]；fetched_age_sec: _fetched_at 距现在秒数，None=从未成功。
+    返回 {"closed": bool, "reason": str|None}。
+    """
+    if fetched_age_sec is None:
+        return {"closed": True, "reason": "外盘无数据"}
+    try:
+        age = float(fetched_age_sec)
+    except Exception:
+        return {"closed": True, "reason": "外盘数据异常"}
+    if age > fetch_max_age:
+        return {"closed": True, "reason": "外盘数据陈旧"}
+    prices = []
+    if isinstance(series, list):
+        for _, p in series:
+            v = safe_float(p, 0.0)
+            if v > 0:
+                prices.append(v)
+    if len(prices) >= min_sample:
+        lo, hi, base = min(prices), max(prices), prices[-1]
+        if base > 0 and (hi - lo) / base * 100.0 <= flat_tol_pct:
+            return {"closed": True, "reason": "外盘价格定格"}
+    return {"closed": False, "reason": None}
 
 
 def stall_log_append(records, rec, cap=STALL_LOG_CAP):
