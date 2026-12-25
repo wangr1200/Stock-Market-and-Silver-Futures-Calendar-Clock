@@ -849,6 +849,27 @@ _rev_bad = L.deal_review_stats([
 check("复盘脏盈亏行被跳过", _rev_bad["n"] == 0)
 
 
+# ---- 120分钟阴阳翻转：阳转阴做空 / 阴转阳做多 / 同向不弹 / 同根重复不弹 ----
+_r1 = L.reversal_feed(L.reversal_initial_state(), 100.0, 101.0, 101.0, 100.0, "2026-12-25 10:30")
+check("阳转阴弹做空", _r1["fire"] is True and _r1["direction"] == "short" and _r1["color"] == "down")
+_r2 = L.reversal_feed(_r1["state"], 101.0, 100.0, 100.0, 101.0, "2026-12-25 13:30")
+check("阴转阳弹做多", _r2["fire"] is True and _r2["direction"] == "long" and _r2["color"] == "up")
+_r3 = L.reversal_feed(L.reversal_initial_state(), 100.0, 101.0, 101.0, 102.0, "t1")
+check("阳转阳不弹", _r3["fire"] is False)
+_r4 = L.reversal_feed(L.reversal_initial_state(), 101.0, 100.0, 100.0, 99.0, "t1")
+check("阴转阴不弹", _r4["fire"] is False)
+_r5 = L.reversal_feed(_r2["state"], 100.0, 101.0, 101.0, 100.0, "2026-12-25 13:30")
+check("同根重复不弹", _r5["fire"] is False)
+_r6 = L.reversal_feed(L.reversal_initial_state(), 100.0, 100.0, 100.0, 100.0, "t2")
+check("走平不弹", _r6["fire"] is False and _r6["color"] == "flat")
+_r7 = L.reversal_feed(L.reversal_initial_state(), 0, 0, 100.0, 101.0, "t3")
+check("无效prev不弹", _r7["fire"] is False)
+_r8 = L.reversal_feed(L.reversal_initial_state(), 100.0, 101.0, 0, 0, "t4")
+check("无效cur不弹", _r8["fire"] is False)
+_r9 = L.reversal_feed(_r2["state"], 100.0, 101.0, 101.0, 100.0, "2026-12-25 21:00")
+check("新根再阳转阴再弹做空", _r9["fire"] is True and _r9["direction"] == "short")
+
+
 print()
 if FAIL:
     print("FAILED: %d 项 -> %s" % (len(FAIL), FAIL))

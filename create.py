@@ -80,8 +80,8 @@ try:
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
         STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
-        trend_down_initial_state as _trend_down_initial_state,
-        trend_down_feed as _trend_down_feed, falling_bars as _falling_bars,
+        reversal_initial_state as _reversal_initial_state,
+        reversal_feed as _reversal_feed,
     )
 except Exception:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -133,8 +133,8 @@ except Exception:
         stall_trend as _stall_trend, stall_trend_adjust as _stall_trend_adjust,
         stall_trend_age as _stall_trend_age,
         STALL_DIR_MIN_SAMPLE as _STALL_DIR_MIN_SAMPLE,
-        trend_down_initial_state as _trend_down_initial_state,
-        trend_down_feed as _trend_down_feed, falling_bars as _falling_bars,
+        reversal_initial_state as _reversal_initial_state,
+        reversal_feed as _reversal_feed,
     )
 
 def play_remind_sound():
@@ -1493,6 +1493,54 @@ class SilentTipDialog(QDialog):
         layout.addLayout(btn_layout)
 
 
+class ReversalDialog(QDialog):
+    """120分钟阴阳翻转极简弹窗：只显示方向，做多红 / 做空绿。"""
+
+    def __init__(self, direction, parent=None):
+        super().__init__(parent)
+        self.direction = direction
+        self.setWindowTitle("方向")
+        self.resize(260, 180)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.init_ui()
+
+    def init_ui(self):
+        is_long = self.direction == "long"
+        bg = "#c62828" if is_long else "#2e7d32"
+        text = "做多" if is_long else "做空"
+        main = QVBoxLayout(self)
+        main.setContentsMargins(12, 12, 12, 12)
+        container = QWidget(self)
+        container.setStyleSheet("QWidget{background-color:%s;border-radius:14px;}" % bg)
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(15)
+        shadow.setColor(QColor(0, 0, 0, 160))
+        shadow.setOffset(0, 4)
+        container.setGraphicsEffect(shadow)
+        main.addWidget(container)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(24, 24, 24, 20)
+        layout.setSpacing(14)
+        lbl = QLabel(text)
+        lbl.setAlignment(Qt.AlignCenter)
+        lbl.setStyleSheet("color:#fff;font-size:30px;font-weight:bold;border:none;background:transparent;")
+        layout.addWidget(lbl)
+        btn = QPushButton("确定")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setStyleSheet(
+            "QPushButton{background-color:rgba(255,255,255,0.18);color:#fff;"
+            "border:1px solid rgba(255,255,255,0.35);border-radius:8px;"
+            "padding:7px 18px;font-weight:bold;font-size:13px;}"
+            "QPushButton:hover{background-color:rgba(255,255,255,0.28);}")
+        btn.clicked.connect(self.accept)
+        bl = QHBoxLayout()
+        bl.addStretch()
+        bl.addWidget(btn)
+        bl.addStretch()
+        layout.addLayout(bl)
+
+
 class MacroDetailDialog(QDialog):
     def __init__(self, event_name, event_info, parent=None):
         super().__init__(parent)
@@ -2789,17 +2837,20 @@ class TrendDownWorker(QThread):
                     continue
                 data = resp.json().get("data")
                 klines = (data or {}).get("klines") or []
-                closes, bar_time = [], ""
+                closes, bars, bar_time = [], [], ""
                 for row in klines:
                     parts = str(row).split(",")
                     if len(parts) < 3:
                         continue
+                    ov = safe_float(parts[1], 0.0)
                     cv = safe_float(parts[2], 0.0)
-                    if cv > 100:  # 过滤异常脏价（错位的外盘量级）
+                    if cv > 100 and ov > 100:  # 过滤异常脏价（错位的外盘量级）
                         closes.append(cv)
+                        bars.append([parts[0], ov, cv])
                         bar_time = parts[0]
                 if len(closes) >= 3:
-                    return {"closes": closes[-6:], "bar_time": bar_time, "contract": secid}
+                    return {"bars": bars[-6:], "closes": closes[-6:],
+                            "bar_time": bar_time, "contract": secid}
             except Exception:
                 continue
         return None
@@ -4293,10 +4344,8 @@ class ClockWindow(QWidget):
             "volume": "--",
             "open_interest": "--"
         }
-        # 120 分钟连跌提醒状态机：{locked, prev, last3}；_td_last_bar 去重同一根
-        self._td_state = _trend_down_initial_state()
-        self._td_last_bar = ""
-        self._td_booted = False
+        # 120 分钟阴阳翻转状态机：{prev_color, last_bar}
+        self._rev_state = _reversal_initial_state()
         self.gold_data = {
             "contract": "AU0",
             "price": "--",
@@ -6023,15 +6072,6 @@ class ClockWindow(QWidget):
                                            cur0, ex.get("high"), ex.get("low"),
                                            session=_stall_session_label(now_cn().replace(tzinfo=None)),
                                            source=str(self.silver_data.get("source") or "未知"))
-                    play_remind_sound()
-                    SilentTipDialog(
-                        "信号失效",
-                        "顺势%s信号反向破位，区间 %s~%s，现价 %s，信号失效。" % (
-                            "做多" if ex["direction"] == "long" else "做空",
-                            self._stall_fmt(ex.get("low") or 0),
-                            self._stall_fmt(ex.get("high") or 0),
-                            self._stall_fmt(cur0))).exec_()
-                    self._stall_popup_bump()
                     self._stall_exits.remove(ex)
                     return
                 held = acc_now - ex["acc"]
@@ -6041,14 +6081,6 @@ class ClockWindow(QWidget):
                     chg_pct = (cur0 / ex["price"] - 1) * 100 if cur0 > 0 and ex["price"] > 0 else 0.0
                     if ex["direction"] == "short":
                         chg_pct = -chg_pct
-                    play_remind_sound()
-                    SilentTipDialog(
-                        "平仓提醒" if stage == 1 else "最迟平仓提醒",
-                        "顺势%s信号已过%s，现价 %s，信号后涨跌 %+.2f%%。%s" % (
-                            "做多" if ex["direction"] == "long" else "做空",
-                            "1小时" if stage == 1 else "1.5小时",
-                            self._stall_fmt(cur0), chg_pct,
-                            "看一眼，利润窗口1~1.5小时" if stage == 1 else "拖过2小时利润易回吐，建议平掉")).exec_()
                     if stage == 2:
                         self._stall_exits.remove(ex)
                     return
@@ -6064,11 +6096,6 @@ class ClockWindow(QWidget):
                                                cur0, box["high"], box["low"],
                                                session=_stall_session_label(now_cn().replace(tzinfo=None)),
                                                source=str(self.silver_data.get("source") or "未知"))
-                        play_remind_sound()
-                        SilentTipDialog("箱体突破", "沪银(%s) %s箱体，区间 %s~%s，现价 %s" % (
-                            self.ag_contract, "上破" if brk == "up" else "下破",
-                            self._stall_fmt(box["low"]), self._stall_fmt(box["high"]),
-                            self._stall_fmt(cur0))).exec_()
                         return
             arr = list(self._stall_series.get("AG", []))
             acc = self._stall_acc.get("AG", 0.0)
@@ -6128,8 +6155,6 @@ class ClockWindow(QWidget):
                 box = ("，位于箱体 %.0f%% 处" % st["box_pct"]) if st["box_pct"] is not None else ""
                 msg = "%s 2小时未创新高也未创新低，区间 %s~%s，现价 %s%s" % (
                     label, lp, hp, px, box)
-                repeat_tag = "（持续停滞）" if (rc_s["repeated"] or rc_l["repeated"]) else ""
-                title = "双停滞·箱体压缩" + repeat_tag
                 self._stall_box = {"high": st["high_price"], "low": st["low_price"],
                                    "trade_key": self._stall_trade_key.get("AG", "")}
                 self._stall_log_record("dual", "", None, [], cur,
@@ -6145,7 +6170,6 @@ class ClockWindow(QWidget):
                 suffix, g = self._stall_grade_suffix(arr, st, "long")
                 msg += suffix
                 exit_dir = "long"
-                title = "顺势做多提示" + ("（持续停滞）" if rc_l["repeated"] else "")
                 self._stall_log_record("long", g.get("grade", ""), g.get("score"),
                                        g.get("reasons"), cur, st["high_price"], st["low_price"],
                                        session=g.get("session", cur_session),
@@ -6163,7 +6187,6 @@ class ClockWindow(QWidget):
                 suffix, g = self._stall_grade_suffix(arr, st, "short")
                 msg += suffix + self._stall_dir_note("short")
                 exit_dir = "short"
-                title = "顺势做空提示" + ("（持续停滞）" if rc_s["repeated"] else "")
                 self._stall_log_record("short", g.get("grade", ""), g.get("score"),
                                        g.get("reasons"), cur, st["high_price"], st["low_price"],
                                        session=g.get("session", cur_session),
@@ -6182,9 +6205,6 @@ class ClockWindow(QWidget):
                     msg += "｜⚠距收盘仅%d分钟，利润窗口不够，隔段有跳空风险" % _left
             except Exception:
                 pass
-            play_remind_sound()
-            SilentTipDialog(title, msg).exec_()
-            self._stall_popup_bump()
             if 'exit_dir' in dir():
                 self._stall_exits.append({"acc": acc, "direction": exit_dir, "price": cur,
                                            "high": st["high_price"], "low": st["low_price"],
@@ -6281,38 +6301,37 @@ class ClockWindow(QWidget):
     def _hide_trend_bar(self):
         self.trend_bar.setVisible(False)
 
-    def on_trend_down_fetched(self, data):
+    def _bar_closed(self, bar_time):
+        """120分钟根是否已收盘：f51 按开盘时间解析，+120min 仍未到视为盘中根；解析失败保守视为已收盘。"""
         try:
-            closes = list(data.get("closes") or [])
-            bar_time = str(data.get("bar_time") or "")
-            if len(closes) < 3:
+            if not bar_time:
+                return True
+            dt = datetime.datetime.strptime(str(bar_time), "%Y-%m-%d %H:%M")
+            return now_cn().replace(tzinfo=None) >= dt + datetime.timedelta(minutes=120)
+        except Exception:
+            return True
+
+    def on_trend_down_fetched(self, data):
+        """120分钟阴阳翻转：相邻两根已收盘根阳→阴弹做空(绿)、阴→阳弹做多(红)；同向不弹，同根不重复。"""
+        try:
+            bars = [b for b in (data.get("bars") or []) if self._bar_closed(b[0])]
+            if len(bars) < 2:
                 return
-            if bar_time and bar_time == self._td_last_bar:
-                return  # 同一根尚未出新根，不重复喂
-            self._td_last_bar = bar_time
-            if not self._td_booted:
-                # 启动首轮：以当前序列建立基线；已在连跌段只显示横幅，不弹窗打扰
-                self._td_booted = True
-                fb = _falling_bars(closes)
-                self._td_state = {"locked": fb["trigger"], "prev": closes[-1],
-                                  "last3": fb["closes"] if fb["trigger"] else closes[-3:]}
-                if fb["trigger"]:
-                    self._show_trend_bar(fb["closes"])
+            prev_b, cur_b = bars[-2], bars[-1]
+            res = _reversal_feed(self._rev_state, prev_b[1], prev_b[2],
+                                 cur_b[1], cur_b[2], cur_b[0])
+            self._rev_state = res["state"]
+            if not res["fire"]:
                 return
-            res = _trend_down_feed(self._td_state, closes[-1])
-            self._td_state = res["state"]
-            if res["fire"]:
-                self._show_trend_bar(res["closes"])
-                play_remind_sound()
-                SilentTipDialog(
-                    "120分钟连跌提醒",
-                    "沪银(%s) 120分钟连跌3根，下行中，三根收盘 %s。" % (
-                        self.ag_contract, " / ".join(self._td_fmt(x) for x in res["closes"]))
-                ).exec_()
-            elif res["locked"]:
-                self._show_trend_bar(res["closes"] or self._td_state.get("last3"))
-            else:
-                self._hide_trend_bar()
+            direction = res["direction"]
+            price = safe_float(cur_b[2], 0.0)
+            self._stall_log_record(
+                direction, "", None, ["120分钟阴阳翻转"], price,
+                safe_float(cur_b[1], 0.0), price,
+                session=_stall_session_label(now_cn().replace(tzinfo=None)),
+                source=str(self.silver_data.get("source") or "东财"))
+            play_remind_sound()
+            ReversalDialog(direction, self).exec_()
         except Exception:
             pass
 

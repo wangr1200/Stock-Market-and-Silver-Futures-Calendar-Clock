@@ -1866,6 +1866,52 @@ def trend_down_feed(state, close, bars=TREND_DOWN_BARS):
             "locked": locked, "state": st}
 
 
+# ---------------------------------------------------------------- 120分钟阴阳翻转
+def reversal_candle_color(open_, close):
+    """单根阴阳：收阳(close>open) 'up'，收阴(close<open) 'down'，走平/无效 'flat'/None。"""
+    o = safe_float(open_, 0.0)
+    c = safe_float(close, 0.0)
+    if o <= 0 or c <= 0 or not math.isfinite(o) or not math.isfinite(c):
+        return None
+    if c > o:
+        return "up"
+    if c < o:
+        return "down"
+    return "flat"
+
+
+def reversal_initial_state():
+    """翻转状态机初始态：{prev_color, last_bar}。"""
+    return {"prev_color": None, "last_bar": ""}
+
+
+def reversal_feed(state, prev_open, prev_close, cur_open, cur_close, bar_time=""):
+    """喂入相邻两根已收盘 120 分钟 K 线（prev 旧、cur 新），判阴阳翻转。
+
+    - 阳→阴（涨变跌）：fire，direction='short'（做空，绿）
+    - 阴→阳（跌变涨）：fire，direction='long'（做多，红）
+    - 同向 / 走平 / 样本不足：不 fire
+    - 同一 bar_time 重复喂入不重复弹；新收盘根推进后才允许下一次。
+    返回 {"fire", "direction", "color", "state"}（state 为新副本）。
+    """
+    st = dict(state or {})
+    st.setdefault("prev_color", None)
+    st.setdefault("last_bar", "")
+    if bar_time and bar_time == st.get("last_bar"):
+        return {"fire": False, "direction": None, "color": st.get("prev_color"), "state": st}
+    prev_color = reversal_candle_color(prev_open, prev_close)
+    cur_color = reversal_candle_color(cur_open, cur_close)
+    fire = False
+    direction = None
+    if prev_color in ("up", "down") and cur_color in ("up", "down") and prev_color != cur_color:
+        fire = True
+        direction = "short" if cur_color == "down" else "long"
+    if bar_time:
+        st["last_bar"] = bar_time
+    st["prev_color"] = cur_color
+    return {"fire": fire, "direction": direction, "color": cur_color, "state": st}
+
+
 # ---------------------------------------------------------------- 成交复盘统计
 def _review_bucket():
     return {"n": 0, "pnl": 0.0, "win": 0, "loss": 0, "flat": 0}
