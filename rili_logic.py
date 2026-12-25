@@ -1881,35 +1881,45 @@ def reversal_candle_color(open_, close):
 
 
 def reversal_initial_state():
-    """翻转状态机初始态：{prev_color, last_bar}。"""
-    return {"prev_color": None, "last_bar": ""}
+    """翻转状态机初始态：{last_bar}（仅记最新根，用于同根去重）。"""
+    return {"last_bar": ""}
 
 
-def reversal_feed(state, prev_open, prev_close, cur_open, cur_close, bar_time=""):
-    """喂入相邻两根已收盘 120 分钟 K 线（prev 旧、cur 新），判阴阳翻转。
+def reversal_feed(state, bars, bar_time=""):
+    """喂入一段已收盘 120 分钟 K 线序列（旧->新），判定最新根是否触发。
 
-    - 阳→阴（涨变跌）：fire，direction='short'（做空，绿）
-    - 阴→阳（跌变涨）：fire，direction='long'（做多，红）
+    前提：连续 3 根同色后出现第一根反向才弹；连续不足 3 根的翻转不弹。
+    - 连续 3 阳后第一根阴：fire，direction='short'（做空，绿）
+    - 连续 3 阴后第一根阳：fire，direction='long'（做多，红）
     - 同向 / 走平 / 样本不足：不 fire
     - 同一 bar_time 重复喂入不重复弹；新收盘根推进后才允许下一次。
+    bars: [(open, close), ...]，旧->新。
     返回 {"fire", "direction", "color", "state"}（state 为新副本）。
     """
     st = dict(state or {})
-    st.setdefault("prev_color", None)
     st.setdefault("last_bar", "")
     if bar_time and bar_time == st.get("last_bar"):
-        return {"fire": False, "direction": None, "color": st.get("prev_color"), "state": st}
-    prev_color = reversal_candle_color(prev_open, prev_close)
-    cur_color = reversal_candle_color(cur_open, cur_close)
+        return {"fire": False, "direction": None, "color": None, "state": st}
+    seq = list(bars or [])
+    colors = [reversal_candle_color(o, c) for o, c in seq]
+    n = len(colors)
     fire = False
     direction = None
-    if prev_color in ("up", "down") and cur_color in ("up", "down") and prev_color != cur_color:
-        fire = True
-        direction = "short" if cur_color == "down" else "long"
+    color = colors[-1] if n else None
+    if n >= 3:
+        cur, prev = colors[-1], colors[-2]
+        if cur in ("up", "down") and prev in ("up", "down") and cur != prev:
+            streak = 1
+            i = n - 3
+            while i >= 0 and colors[i] == prev:
+                streak += 1
+                i -= 1
+            if streak >= 3:
+                fire = True
+                direction = "short" if cur == "down" else "long"
     if bar_time:
         st["last_bar"] = bar_time
-    st["prev_color"] = cur_color
-    return {"fire": fire, "direction": direction, "color": cur_color, "state": st}
+    return {"fire": fire, "direction": direction, "color": color, "state": st}
 
 
 # ---------------------------------------------------------------- 成交复盘统计

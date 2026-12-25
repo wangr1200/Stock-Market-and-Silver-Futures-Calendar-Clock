@@ -6312,18 +6312,18 @@ class ClockWindow(QWidget):
             return True
 
     def on_trend_down_fetched(self, data):
-        """120分钟阴阳翻转：相邻两根已收盘根阳→阴弹做空(绿)、阴→阳弹做多(红)；同向不弹，同根不重复。"""
+        """120分钟翻转：连续3根同色后第一根反向才弹；3阳后阴做空(绿)、3阴后阳做多(红)；不足3连/同向不弹，同根不重复。"""
         try:
             bars = [b for b in (data.get("bars") or []) if self._bar_closed(b[0])]
-            if len(bars) < 2:
+            if len(bars) < 3:
                 return
-            prev_b, cur_b = bars[-2], bars[-1]
-            res = _reversal_feed(self._rev_state, prev_b[1], prev_b[2],
-                                 cur_b[1], cur_b[2], cur_b[0])
+            seq = [(b[1], b[2]) for b in bars]
+            res = _reversal_feed(self._rev_state, seq, bars[-1][0])
             self._rev_state = res["state"]
             if not res["fire"]:
                 return
             direction = res["direction"]
+            cur_b = bars[-1]
             price = safe_float(cur_b[2], 0.0)
             self._stall_log_record(
                 direction, "", None, ["120分钟阴阳翻转"], price,
