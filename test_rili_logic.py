@@ -278,6 +278,19 @@ check("节假日回调抛异常不中断",
       L.prev_trading_day(datetime.date(2026, 12, 26), lambda d: (_ for _ in ()).throw(ValueError()))
       == datetime.date(2026, 12, 25))
 
+# 周六凌晨(≤02:30)只有在周五是交易日时才延续夜盘；元旦周五休市则不该显示交易中
+check("普通周五后的周六凌晨仍在夜盘",
+      L.night_rollover_valid(datetime.date(2026, 12, 26), _no_hol) is True)
+check("元旦周五后的周六凌晨无夜盘",
+      L.night_rollover_valid(datetime.date(2027, 1, 2),
+                             lambda d: d.strftime("%m-%d") == "01-01") is False)
+check("前一日为周末时夜盘不延续",
+      L.night_rollover_valid(datetime.date(2026, 12, 27), _no_hol) is False)
+check("夜盘延续判定对 None 返回 False", L.night_rollover_valid(None, _no_hol) is False)
+check("夜盘延续判定回调异常时保持原判定",
+      L.night_rollover_valid(datetime.date(2026, 12, 26),
+                             lambda d: (_ for _ in ()).throw(ValueError())) is True)
+
 # 休市参考价副行：只留一眼能读的几个词，时间和来源细节不铺开
 check("副行含比值与收盘日",
       L.closed_ref_sub_line(84.68, "12-31", "01-01 22:03")

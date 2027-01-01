@@ -58,6 +58,7 @@ try:
         closed_ref_sub_line as _logic_closed_ref_sub_line,
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
+        night_rollover_valid as _logic_night_rollover_valid,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -122,6 +123,7 @@ except Exception:
         closed_ref_sub_line as _logic_closed_ref_sub_line,
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
+        night_rollover_valid as _logic_night_rollover_valid,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -7645,6 +7647,13 @@ class ClockWindow(QWidget):
     def _is_market_holiday(self, date, mtype):
         return _logic_is_market_holiday(HOLIDAY_SCHEDULE, date, mtype)
 
+    def _night_rollover_valid(self, day):
+        """周六凌晨(≤02:30)是否还在延续前一日夜盘：要求前一自然日是 AG 交易日。
+
+        周五本身休市（如元旦）时节前最后一晚的夜盘已取消，不能显示"交易中"。"""
+        return _logic_night_rollover_valid(
+            day, lambda d: self._is_market_holiday(d, "AG"))
+
     def _next_open_after_holiday(self, now, mtype):
         """向后找下一非周末、非节假日交易日，返回 (is_open, label, countdown)。"""
         open_min = 0 if mtype == "AG" else 30
@@ -7668,7 +7677,7 @@ class ClockWindow(QWidget):
         weekday = now.weekday()
         
         if market_type == "AG":
-            if weekday == 5 and t <= datetime.time(2, 30):
+            if weekday == 5 and t <= datetime.time(2, 30) and self._night_rollover_valid(now.date()):
                 close_dt = datetime.datetime.combine(now.date(), datetime.time(2, 30))
                 diff = close_dt - now
                 if diff.total_seconds() > 0:

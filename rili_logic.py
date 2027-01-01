@@ -663,6 +663,25 @@ def prev_trading_day(day, is_holiday, max_back=15):
     return None
 
 
+def night_rollover_valid(day, is_holiday):
+    """凌晨（≤02:30）的夜盘是否仍在延续：要求前一自然日（day-1）本身是交易日。
+
+    周五晚 21:00 的夜盘会跨到周六凌晨 02:30，那种情况 day-1（周五）是交易日，返回 True；
+    但若周五休市（如元旦），节前最后一个交易日的夜盘已取消，周六凌晨不该再算"交易中"，
+    返回 False，调用方应落到周末/节假日休市分支。"""
+    if day is None:
+        return False
+    prev = day - datetime.timedelta(days=1)
+    if prev.weekday() >= 5:
+        return False
+    try:
+        if is_holiday(prev):
+            return False
+    except Exception:
+        pass
+    return True
+
+
 # ---------------------------------------------------------------- 新鲜度
 def freshness_status(age_sec, market_open=True,
                      fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):
