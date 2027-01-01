@@ -5195,13 +5195,13 @@ class ClockWindow(QWidget):
         raise last
 
     def _fetch_closed_ref_sync(self):
-        """取盘外参考金价：Gate PAXG/USDT 成交价 + 新浪在岸汇率，折算人民币元/克；失败返回 None。
+        """取盘外参考金价：Gate XAUT/USDT 成交价 + 新浪在岸汇率，折算人民币元/克；失败返回 None。
 
-        PAXG 是 1 金衡盎司实物金凭证，周末/节假日仍 24h 撮合，是休市期间还能变动的公开价。
+        XAUT（Tether Gold）是 1 金衡盎司实物金凭证，周末/节假日仍 24h 撮合，成交量比 PAXG 大六倍，是休市期间还能变动的公开价。
         它属于代币成交价，只给界面看，不写快照、不进基准、不碰台账。"""
         try:
             tk = self._get_json("https://api.gateio.ws/api/v4/spot/tickers",
-                                {"currency_pair": "PAXG_USDT"},
+                                {"currency_pair": "XAUT_USDT"},
                                 {"User-Agent": "Mozilla/5.0"}, self.T_CLOSED_REF)
             usd = 0.0
             if isinstance(tk, list) and tk:
@@ -5216,7 +5216,7 @@ class ClockWindow(QWidget):
                     fx = safe_float(cols[1], 0.0)
             if usd <= 0 or fx <= 0:
                 return None
-            return {"usd": usd, "fx": fx, "src": "Gate PAXG",
+            return {"usd": usd, "fx": fx, "src": "Gate XAUT",
                     "when": now_cn().strftime("%m-%d %H:%M")}
         except Exception as e:
             log_error(e, "ClosedRefFetch")
@@ -5305,11 +5305,11 @@ class ClockWindow(QWidget):
 
         threading.Thread(target=_run, daemon=True).start()
 
-    def _fetch_paxg_candles(self):
-        """Gate PAXG/USDT 5 分钟 K 线（最近约 33 小时），用于回补休市日各时点金价；失败返回 []。"""
+    def _fetch_gold_candles(self):
+        """Gate XAUT/USDT 5 分钟 K 线（最近约 33 小时），用于回补休市日各时点金价；失败返回 []。"""
         try:
             data = self._get_json("https://api.gateio.ws/api/v4/spot/candlesticks",
-                                  {"currency_pair": "PAXG_USDT", "interval": "5m", "limit": 400},
+                                  {"currency_pair": "XAUT_USDT", "interval": "5m", "limit": 400},
                                   {"User-Agent": "Mozilla/5.0"}, self.T_CLOSED_REF)
             return data if isinstance(data, list) else []
         except Exception as e:
@@ -5317,7 +5317,7 @@ class ClockWindow(QWidget):
             return []
 
     def _fill_ref_slots(self, now):
-        """休市日把已到时点的金价补进快照格：金取 PAXG 该时点开盘价折元/克，银 = 金 ÷ 金银比。"""
+        """休市日把已到时点的金价补进快照格：金取 XAUT 该时点开盘价折元/克，银 = 金 ÷ 金银比。"""
         _today = now.strftime("%Y-%m-%d")
         _store = getattr(self, "_ref_slot_vals", None) or {}
         if _store.get("day") != _today:
@@ -5327,7 +5327,7 @@ class ClockWindow(QWidget):
                  if _logic_slot_passed(s, now.strftime("%H:%M")) and s not in (_store.get("usd") or {})]
         if not _need:
             return
-        _rows = self._fetch_paxg_candles()
+        _rows = self._fetch_gold_candles()
         if not _rows:
             return
         _usd = dict(_store.get("usd") or {})
