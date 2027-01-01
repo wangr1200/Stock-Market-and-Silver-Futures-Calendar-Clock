@@ -224,6 +224,83 @@ check("缺值显--", L.snap_cell_value("15:00", "15:30", None) is None)
 check("时点边界已到", L.snap_slot_due("15:00", "15:00") is True)
 check("时点边界未到", L.snap_slot_due("15:00", "14:59") is False)
 
+print("== 休市参考价（24h 金价折算）==")
+_g = L.cny_per_gram_from_usd_oz(3556.29, 6.665)
+check("盎司折克：3556.29 USD/oz × 6.665", _g is not None and abs(_g - 762.06) < 0.01)
+check("金衡盎司而非常衡盎司", _g is not None and abs(_g - 3556.29 * 6.665 / 28.3495) > 60)
+check("金价缺失返回 None", L.cny_per_gram_from_usd_oz(0, 6.665) is None)
+check("金价 None 返回 None", L.cny_per_gram_from_usd_oz(None, 6.665) is None)
+check("汇率缺失返回 None", L.cny_per_gram_from_usd_oz(3556.29, 0) is None)
+check("负价返回 None", L.cny_per_gram_from_usd_oz(-1, 6.665) is None)
+check("字符串数字可解析", abs(L.cny_per_gram_from_usd_oz("3556.29", "6.665") - 762.06) < 0.01)
+check("周末需要参考价", L.closed_ref_needed(5) is True and L.closed_ref_needed(6) is True)
+check("工作日不需要参考价", L.closed_ref_needed(2) is False)
+check("节假日需要参考价", L.closed_ref_needed(2, is_holiday=True) is True)
+_line = L.closed_ref_line("休市参考·国际金", 3556.29, 6.665, source="Gate PAXG", when="01-01 21:29")
+check("参考价串含元/克", "元/克" in _line and "762.06" in _line)
+check("参考价串标注代币来源", "Gate PAXG" in _line and "01-01 21:29" in _line)
+check("参考价串标注非盘价", L.CLOSED_REF_NOTE in _line)
+check("参考价小数位可调", "762.059" in L.closed_ref_line("金", 3556.29, 6.665, dec=3))
+check("参考价无效入参返回空串", L.closed_ref_line("金", 0, 6.665) == "")
+check("参考价缺汇率返回空串", L.closed_ref_line("金", 3556.29, None) == "")
+
+# 白银无 24h 直接源：用金价 ÷ 最新金银比推算，比值越界即拒绝（防串品种脏数据）
+check("金银比 3556.29/51.46", abs(L.gold_silver_ratio(3556.29, 51.46) - 69.11) < 0.02)
+check("金银比银价缺失返回 None", L.gold_silver_ratio(3556.29, 0) is None)
+check("金银比金价缺失返回 None", L.gold_silver_ratio(None, 51.46) is None)
+check("金银比过小拒绝", L.gold_silver_ratio(3556.29, 3556.29) is None)
+check("金银比过大拒绝", L.gold_silver_ratio(3556.29, 0.01) is None)
+_ratio = L.gold_silver_ratio(3556.29, 51.46)
+check("银推算 762.06/69.11", abs(L.ratio_implied_cny_per_gram(762.06, _ratio) - 11.03) < 0.02)
+check("银推算金价缺失返回 None", L.ratio_implied_cny_per_gram(None, _ratio) is None)
+check("银推算比值缺失返回 None", L.ratio_implied_cny_per_gram(762.06, None) is None)
+_ag_line = L.closed_ref_gram_line("休市参考·白银", 11.03, detail="按金银比 69.1 推算",
+                                  note="金银比推算·非盘价")
+check("银参考串含元/克与推算标注",
+      "11.03 元/克" in _ag_line and "按金银比 69.1 推算" in _ag_line
+      and "金银比推算·非盘价" in _ag_line)
+check("银参考串无效值返回空串", L.closed_ref_gram_line("白银", 0) == "")
+check("银参考串无detail时不带空括号", L.closed_ref_gram_line("白银", 11.03, note="") == "白银 11.03 元/克")
+
+# 休市时金银比只能用最近交易日收盘，定格日要能算出来并写进备注
+_no_hol = lambda d: False  # noqa: E731
+check("周六往前取周五", L.prev_trading_day(datetime.date(2026, 12, 26), _no_hol) == datetime.date(2026, 12, 25))
+check("周日往前取周五", L.prev_trading_day(datetime.date(2026, 12, 27), _no_hol) == datetime.date(2026, 12, 25))
+_fri_hol = lambda d: d == datetime.date(2026, 12, 25)  # noqa: E731
+check("周五是节假日则取周四", L.prev_trading_day(datetime.date(2026, 12, 26), _fri_hol) == datetime.date(2026, 12, 24))
+_all_hol = lambda d: True  # noqa: E731
+check("全假期找不到返回 None", L.prev_trading_day(datetime.date(2026, 12, 26), _all_hol) is None)
+check("None 入参返回 None", L.prev_trading_day(None, _no_hol) is None)
+check("元旦当天取到 12-31",
+      L.prev_trading_day(datetime.date(2027, 1, 1),
+                         lambda d: d.strftime("%m-%d") == "01-01") == datetime.date(2026, 12, 31))
+check("节假日回调抛异常不中断",
+      L.prev_trading_day(datetime.date(2026, 12, 26), lambda d: (_ for _ in ()).throw(ValueError()))
+      == datetime.date(2026, 12, 25))
+
+# 金银比日线刷新：取金银最近同一交易日收盘，并给出对应的收盘日
+_xau = [{"date": "2026-12-30", "close": "3550"}, {"date": "2026-12-31", "close": "3577.03"}]
+_xag = [{"date": "2026-12-30", "close": "41.5"}, {"date": "2026-12-31", "close": "42.241"}]
+_r, _d = L.ratio_with_asof(_xau, _xag)
+check("日线取到最近同日比值", abs(_r - 3577.03 / 42.241) < 1e-6)
+check("日线比值带收盘日", _d == "12-31")
+check("金银日线日期不重合时取更早的共同日",
+      L.ratio_with_asof(_xau, [{"date": "2026-12-30", "close": "41.5"},
+                               {"date": "2027-01-04", "close": "42.0"}])[1] == "12-30")
+check("日线为空返回零值", L.ratio_with_asof([], _xag) == (0.0, ""))
+check("日线脏行跳过", L.ratio_with_asof([{"date": "bad", "close": "1"}, "x"], _xag) == (0.0, ""))
+check("日线收盘为 0 视为无效",
+      L.ratio_with_asof([{"date": "2026-12-31", "close": "0"}],
+                        [{"date": "2026-12-31", "close": "42.241"}]) == (0.0, ""))
+check("日线比值越界拒绝",
+      L.ratio_with_asof([{"date": "2026-12-31", "close": "100"}],
+                        [{"date": "2026-12-31", "close": "42.241"}]) == (0.0, ""))
+check("日线比值可反向推算银价",
+      abs(L.ratio_implied_cny_per_gram(762.06, L.ratio_with_asof(_xau, _xag)[0]) - 9.00) < 0.02)
+
+
+
+
 # 时点分钟线确认：未生成不落存（不拿前一根冒充）；生成后取该根收盘价；已存错价窗口内可纠正
 _bars_missing = [("11:29", 10071.0), ("11:28", 10080.0)]
 check("分钟线缺失不落存", L.pick_slot_close("11:30", _bars_missing) is None)

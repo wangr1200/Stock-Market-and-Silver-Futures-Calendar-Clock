@@ -53,6 +53,14 @@ try:
         ref_slot_now as _logic_ref_slot_now,
         snap_cell_value as _logic_snap_cell_value,
         pick_slot_close as _logic_pick_slot_close,
+        closed_ref_needed as _logic_closed_ref_needed,
+        closed_ref_line as _logic_closed_ref_line,
+        closed_ref_gram_line as _logic_closed_ref_gram_line,
+        prev_trading_day as _logic_prev_trading_day,
+        cny_per_gram_from_usd_oz as _logic_cny_per_gram,
+        gold_silver_ratio as _logic_gold_silver_ratio,
+        ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
+        ratio_with_asof as _logic_ratio_with_asof,
         slot_minutes_elapsed as _logic_slot_minutes_elapsed,
         slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
@@ -106,6 +114,14 @@ except Exception:
         ref_slot_now as _logic_ref_slot_now,
         snap_cell_value as _logic_snap_cell_value,
         pick_slot_close as _logic_pick_slot_close,
+        closed_ref_needed as _logic_closed_ref_needed,
+        closed_ref_line as _logic_closed_ref_line,
+        closed_ref_gram_line as _logic_closed_ref_gram_line,
+        prev_trading_day as _logic_prev_trading_day,
+        cny_per_gram_from_usd_oz as _logic_cny_per_gram,
+        gold_silver_ratio as _logic_gold_silver_ratio,
+        ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
+        ratio_with_asof as _logic_ratio_with_asof,
         slot_minutes_elapsed as _logic_slot_minutes_elapsed,
         slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
@@ -5155,6 +5171,123 @@ class ClockWindow(QWidget):
         except Exception:
             return 0.0
 
+    # ------------------------------------------------ 休市参考价（盘外 24h 金价顶位）
+    CLOSED_REF_REFRESH_SEC = 60
+    # Gate 与新浪日线都在墙外，2.5s 的行情超时连 TLS 握手都过不去，这里单独放宽
+    T_CLOSED_REF = 8.0
+
+    def _fetch_closed_ref_sync(self):
+        """取盘外参考金价：Gate PAXG/USDT 成交价 + 新浪在岸汇率，折算人民币元/克；失败返回 None。
+
+        PAXG 是 1 金衡盎司实物金凭证，周末/节假日仍 24h 撮合，是休市期间还能变动的公开价。
+        它属于代币成交价，只给界面看，不写快照、不进基准、不碰台账。"""
+        try:
+            tk = http().get("https://api.gateio.ws/api/v4/spot/tickers",
+                            params={"currency_pair": "PAXG_USDT"},
+                            headers={"User-Agent": "Mozilla/5.0"},
+                            proxies=_SINA_PROXIES, timeout=self.T_CLOSED_REF).json()
+            usd = 0.0
+            if isinstance(tk, list) and tk:
+                usd = safe_float((tk[0] or {}).get("last"), 0.0)
+            fx = 0.0
+            resp = http().get("https://hq.sinajs.cn/list=fx_susdcny",
+                              headers=_SINA_HEADERS, proxies=_SINA_PROXIES, timeout=T_SINA)
+            m = re.search(r'"([^"]*)"', resp.text or "")
+            if m:
+                cols = m.group(1).split(",")
+                if len(cols) > 1:
+                    fx = safe_float(cols[1], 0.0)
+            if usd <= 0 or fx <= 0:
+                return None
+            return {"usd": usd, "fx": fx, "src": "Gate PAXG",
+                    "when": now_cn().strftime("%m-%d %H:%M")}
+        except Exception as e:
+            log_error(e, "ClosedRefFetch")
+            return None
+
+    def _maybe_refresh_closed_ref(self, now):
+        """休市期间按 CLOSED_REF_REFRESH_SEC 节流后台拉一次参考价；盘内直接跳过。"""
+        try:
+            if not _logic_closed_ref_needed(now.weekday(), self._is_market_holiday(now.date(), "AG")):
+                return
+            if getattr(self, "_closed_ref_busy", False):
+                return
+            if time.time() - float(getattr(self, "_closed_ref_ts", 0) or 0) < self.CLOSED_REF_REFRESH_SEC:
+                return
+        except Exception:
+            return
+        self._closed_ref_ts = time.time()  # 先占时间戳，避免定时器密集重复起线程
+        self._closed_ref_busy = True
+
+        def _run():
+            try:
+                d = self._fetch_closed_ref_sync()
+                if d:
+                    self._closed_ref = d
+            except Exception:
+                pass
+            finally:
+                self._closed_ref_busy = False
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    # 金银比一天刷一次就够：金价 60s 一刷，比值只在有新的日线收盘时才该变
+    RATIO_RETRY_SEC = 1800
+
+    def _fetch_kline_rows(self, symbol):
+        """新浪外盘日线（XAU/XAG），返回 list[dict]；失败返回 []。"""
+        url = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20t=/"
+               "GlobalFuturesService.getGlobalFuturesDailyKLine")
+        try:
+            resp = http().get(url, params={"symbol": symbol}, headers=_SINA_HEADERS,
+                              proxies=_SINA_PROXIES, timeout=self.T_CLOSED_REF)
+            txt = resp.text or ""
+            i, j = txt.find("["), txt.rfind("]")
+            if i < 0 or j <= i:
+                return []
+            data = json.loads(txt[i:j + 1])
+            return data if isinstance(data, list) else []
+        except Exception as e:
+            log_error(e, "RatioKlineFetch")
+            return []
+
+    def _fetch_ratio_sync(self):
+        """休市用的金银比：取金银最近同一交易日收盘相除，返回 {ratio, asof, day} 或 None。"""
+        ratio, asof = _logic_ratio_with_asof(self._fetch_kline_rows("XAU"),
+                                             self._fetch_kline_rows("XAG"))
+        if not ratio or not asof:
+            return None
+        return {"ratio": ratio, "asof": asof, "day": now_cn().strftime("%Y-%m-%d")}
+
+    def _maybe_refresh_ratio(self, now):
+        """休市期间每天刷一次金银比并记下对应的日线日期；盘内跳过。"""
+        try:
+            if not _logic_closed_ref_needed(now.weekday(), self._is_market_holiday(now.date(), "AG")):
+                return
+            if getattr(self, "_ratio_busy", False):
+                return
+            _cache = getattr(self, "_ratio_cache", None) or {}
+            if _cache.get("ratio") and _cache.get("day") == now.strftime("%Y-%m-%d"):
+                return
+            if time.time() - float(getattr(self, "_ratio_ts", 0) or 0) < self.RATIO_RETRY_SEC:
+                return
+        except Exception:
+            return
+        self._ratio_ts = time.time()  # 先占时间戳，失败也不当天反复重打
+        self._ratio_busy = True
+
+        def _run():
+            try:
+                d = self._fetch_ratio_sync()
+                if d:
+                    self._ratio_cache = d
+            except Exception:
+                pass
+            finally:
+                self._ratio_busy = False
+
+        threading.Thread(target=_run, daemon=True).start()
+
     def _ref_slot_now(self, hhmm):
         try:
             _wd = now_cn().weekday()
@@ -6617,11 +6750,56 @@ class ClockWindow(QWidget):
             _snap_row(getattr(self, "xag_refs", {}), d_xag, True)
         )
 
+        # 休市参考行：银没有能 24h 撮合的公开代理，只有金（PAXG）取得到盘外价，
+        # 所以单列一行写金价，银格仍显 --（确实没成交，不拿别的品种顶数）。
+        closed_ref_html = ""
+        try:
+            _cr = getattr(self, "_closed_ref", None) or {}
+            if _cr and _logic_closed_ref_needed(_dt.weekday(),
+                                                self._is_market_holiday(_dt.date(), "AG")):
+                _when = str(_cr.get("when") or "")
+                _parts = []
+                _gold_gram = _logic_cny_per_gram(_cr.get("usd"), _cr.get("fx"))
+                if _gold_gram:
+                    _parts.append(_logic_closed_ref_line(
+                        "休市参考·国际金", _cr.get("usd"), _cr.get("fx"),
+                        source=str(_cr.get("src") or ""), when=_when))
+                    # 银没有能 24h 直接取的公开报价，用 24h 金价 ÷ 最新金银比推算，标注为推算值
+                    # 比值优先用日线缓存（每天刷一次、带自己的收盘日），缓存没有才退回现价相除
+                    _rc = getattr(self, "_ratio_cache", None) or {}
+                    _ratio, _asof = 0, ""
+                    if _rc.get("ratio"):
+                        _ratio = _rc.get("ratio") or 0
+                        _d = str(_rc.get("asof") or "")
+                        _asof = ("定格于 %s 收盘" % _d) if _d else "定格"
+                    else:
+                        _ratio = _logic_gold_silver_ratio(
+                            (getattr(self, "xau_data", {}) or {}).get("price"),
+                            (getattr(self, "xag_data", {}) or {}).get("price"))
+                        # 休市时比值只可能是最近交易日的收盘值，定格日必须写明，别让人以为是实时比
+                        _ptd = _logic_prev_trading_day(
+                            _dt.date(), lambda d: self._is_market_holiday(d, "AG"))
+                        _asof = ("定格于 %s 收盘" % _ptd.strftime("%m-%d")) if _ptd else "定格"
+                    _ag_gram = _logic_ratio_implied_cny_per_gram(_gold_gram, _ratio)
+                    if _ag_gram:
+                        _parts.append(_logic_closed_ref_gram_line(
+                            "休市参考·白银", _ag_gram,
+                            detail="金银比 %.1f %s · 金 %.2f 元/克 · %s 更新"
+                                   % (_ratio, _asof, _gold_gram, _when),
+                            note="金银比推算·非盘价"))
+                if _parts:
+                    closed_ref_html = (
+                        f'<tr><td colspan="5" align="center" style="font-size: 9px; color: {_m}; '
+                        f'padding: 5px 3px 1px 3px;">{"　|　".join(_parts)}</td></tr>'
+                    )
+        except Exception:
+            closed_ref_html = ""
+
         _tbl = ('width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.25;"')
         # 五时点快照格始终展示（含周末/节假日休市定格价），不再按周末折叠
         html_text = (
             f'<table {_tbl}>{main_rows}</table>'
-            f'<table {_tbl}>{snap_rows}</table>'
+            f'<table {_tbl}>{snap_rows}{closed_ref_html}</table>'
         )
         self.silver_board.setText(html_text)
         try:
@@ -7608,6 +7786,9 @@ class ClockWindow(QWidget):
         ag_cd_str = f" ({ag_countdown})" if ag_countdown else ""
         a_cd_str = f" ({a_countdown})" if a_countdown else ""
         self._sync_marquee_timer()
+        # 休市期间后台补参考金价（内部按 60 秒节流 + 单线程），盘内自动跳过
+        self._maybe_refresh_closed_ref(now)
+        self._maybe_refresh_ratio(now)
         # 新鲜度状态点随时间变黄/变灰：每 5 秒重渲染行情板（行情回调之外的时间驱动刷新）
         if now.second % 5 == 0 and self.isVisible():
             self.update_silver_board_ui()

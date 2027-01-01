@@ -494,6 +494,122 @@ def slot_price_needs_review(stored_price, confirmed_price, age_min,
     return abs(confirmed_price - cur) > tol
 
 
+# ---------------------------------------------------------------- 休市参考价
+# 交易所休市（周末/节假日）期间，用 1 盎司实物金凭证（PAXG/USDT）的 24h 撮合价折人民币/克，
+# 只回答“休市期间大概什么价”。它是代币成交价，不是交易所盘价，不参与快照、基准、台账任何计算。
+TROY_OZ_GRAMS = 31.1034768
+CLOSED_REF_NOTE = "代币参考价·非盘价"
+
+
+def cny_per_gram_from_usd_oz(usd_per_oz, usdcny, grams_per_oz=TROY_OZ_GRAMS):
+    """美元/盎司 × 美元兑人民币 → 人民币元/克；任一入参无效返回 None。"""
+    usd = safe_float(usd_per_oz, 0.0)
+    fx = safe_float(usdcny, 0.0)
+    gran = safe_float(grams_per_oz, 0.0)
+    if usd <= 0 or fx <= 0 or gran <= 0:
+        return None
+    return usd * fx / gran
+
+
+def closed_ref_needed(weekday, is_holiday=False):
+    """周末或节假日休市 → 需要 24h 参考价顶位。"""
+    return weekday >= 5 or bool(is_holiday)
+
+
+def closed_ref_line(label, usd_per_oz, usdcny, source="", when="",
+                    note=CLOSED_REF_NOTE, dec=2):
+    """休市参考价展示串；价格或汇率无效时返回空串（界面据此不显示该行）。"""
+    gram = cny_per_gram_from_usd_oz(usd_per_oz, usdcny)
+    if gram is None:
+        return ""
+    usd = safe_float(usd_per_oz, 0.0)
+    fx = safe_float(usdcny, 0.0)
+    detail = ["%.2f USD/oz" % usd, "汇率 %.4f" % fx]
+    if source:
+        detail.append(str(source))
+    if when:
+        detail.append("%s 更新" % when)
+    head = "%s %.*f 元/克" % (label, dec, gram)
+    tail = "（%s）" % " · ".join(detail)
+    return head + tail + ("[%s]" % note if note else "")
+
+
+def gold_silver_ratio(gold_usd_oz, silver_usd_oz, lo=20.0, hi=160.0):
+    """金银比 = 金价/银价。入参无效返回 None；比值越界（脏数据/串品种）同样返回 None。"""
+    gold = safe_float(gold_usd_oz, 0.0)
+    silver = safe_float(silver_usd_oz, 0.0)
+    if gold <= 0 or silver <= 0:
+        return None
+    ratio = gold / silver
+    if ratio < lo or ratio > hi:
+        return None
+    return ratio
+
+
+def ratio_implied_cny_per_gram(gold_cny_per_gram, ratio):
+    """银价（元/克）= 金价（元/克）/ 金银比；任一无效返回 None。"""
+    gram = safe_float(gold_cny_per_gram, 0.0)
+    r = safe_float(ratio, 0.0)
+    if gram <= 0 or r <= 0:
+        return None
+    return gram / r
+
+
+def _kline_close_map(rows):
+    """新浪外盘日线 -> {YYYY-MM-DD: close}；脏行直接跳过。"""
+    out = {}
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        d = str(r.get("date") or "").strip()[:10]
+        c = safe_float(r.get("close"), 0.0)
+        if len(d) == 10 and c > 0:
+            out[d] = c
+    return out
+
+
+def ratio_with_asof(xau_rows, xag_rows):
+    """从金银日线里取最近一个同日收盘算金银比，返回 (比值, 'MM-DD')；取不到返回 (0.0, "")。
+
+    休市期间比值来源只能是最近交易日收盘，asof 就是这个日线日期，天天可刷新。"""
+    mx = _kline_close_map(xau_rows)
+    ms = _kline_close_map(xag_rows)
+    for d in sorted(set(mx) & set(ms), reverse=True):
+        r = gold_silver_ratio(mx[d], ms[d])
+        if r:
+            return r, d[5:]
+    return 0.0, ""
+
+
+def closed_ref_gram_line(label, gram, detail="", note=CLOSED_REF_NOTE, dec=2):
+    """已有元/克值的展示串（金银比推算等派生口径用）；值无效返回空串。"""
+    val = safe_float(gram, 0.0)
+    if val <= 0:
+        return ""
+    head = "%s %.*f 元/克" % (label, dec, val)
+    tail = "（%s）" % detail if detail else ""
+    return head + tail + ("[%s]" % note if note else "")
+
+
+def prev_trading_day(day, is_holiday, max_back=15):
+    """从 day 往前找最近一个交易日（非周六日、且不在节假日表里）；找不到返回 None。
+
+    休市期间金银比只能用最近一个交易日收盘值，界面要如实标出这个"定格日"。"""
+    if day is None:
+        return None
+    for i in range(1, int(max_back) + 1):
+        cand = day - datetime.timedelta(days=i)
+        if cand.weekday() >= 5:
+            continue
+        try:
+            if is_holiday(cand):
+                continue
+        except Exception:
+            pass
+        return cand
+    return None
+
+
 # ---------------------------------------------------------------- 新鲜度
 def freshness_status(age_sec, market_open=True,
                      fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):
