@@ -6880,15 +6880,17 @@ class ClockWindow(QWidget):
                     p = None
                 raw.append(p)
             for i, s in enumerate(self.SNAP_SLOTS):
-                # 当日已采到该时点价就用当天的；没采到先用上一交易日同时点价占位（灰色），到点自动替换
+                # 当日已采到该时点价就用当天的；没采到先用上一交易日同时点价占位（灰色带「昨」角标），到点自动替换
                 price = _logic_snap_cell_value(s, _hhmm, raw[i])
                 grey_prev = False
                 if price is None and prev_vals.get(s):
                     price, grey_prev = prev_vals[s], True
+                badge = ""
                 if price is None:
                     txt, cl = "--", _m
                 elif grey_prev:
                     txt, cl = f"{price:.{dec}f}", _m
+                    badge = '<span style="font-size:8px; font-weight:normal; color: #9ca3af;">昨</span>'
                 else:
                     txt = f"{price:.{dec}f}"
                     # 相邻时点环比：02:30 对上一交易日 21:00，其余依次对上一时点；涨红跌绿，平/无基准原色
@@ -6903,7 +6905,7 @@ class ClockWindow(QWidget):
                     else:
                         cl = _t
                 cells.append(
-                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a></td>'
+                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a>{badge}</td>'
                 )
             return "".join(cells)
 
@@ -6920,6 +6922,7 @@ class ClockWindow(QWidget):
             for s in self.SNAP_SLOTS:
                 v = (vals or {}).get(s)
                 hit = v is not None and _logic_slot_passed(s, _hhmm)
+                badge = ""
                 if hit:
                     txt = f"{v:.{dec}f}"
                     if prev:
@@ -6928,10 +6931,11 @@ class ClockWindow(QWidget):
                         cl = _t
                 elif prev_vals.get(s):
                     txt, cl = f"{prev_vals[s]:.{dec}f}", _m
+                    badge = '<span style="font-size:8px; font-weight:normal; color: #9ca3af;">昨</span>'
                 else:
                     txt, cl = "--", _m
                 cells.append(
-                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{txt}</a></td>'
+                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{txt}</a>{badge}</td>'
                 )
                 if hit:
                     prev = v
