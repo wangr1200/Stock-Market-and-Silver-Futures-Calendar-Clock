@@ -581,6 +581,23 @@ def ratio_with_asof(xau_rows, xag_rows):
     return 0.0, ""
 
 
+def closed_ref_sub_line(ratio, asof, when="", dec=1):
+    """休市参考价的副行（小字）：金银比 xx.x · MM-DD 收盘推算 · HH:MM 更新 · 非盘价。"""
+    r = safe_float(ratio, 0.0)
+    parts = []
+    _a = str(asof or "").strip()
+    if r > 0:
+        head = "金银比 %.*f" % (dec, r)
+        parts.append(head + (" · %s 收盘推算" % _a if _a else ""))
+    elif _a:
+        parts.append("%s 收盘推算" % _a)
+    _w = str(when or "").strip()
+    if _w:
+        parts.append("%s 更新" % _w.split()[-1])
+    parts.append("非盘价")
+    return " · ".join(parts)
+
+
 def closed_ref_gram_line(label, gram, detail="", note=CLOSED_REF_NOTE, dec=2):
     """已有元/克值的展示串（金银比推算等派生口径用）；值无效返回空串。"""
     val = safe_float(gram, 0.0)
