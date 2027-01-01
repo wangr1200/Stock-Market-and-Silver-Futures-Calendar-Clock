@@ -59,7 +59,7 @@ try:
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         night_rollover_valid as _logic_night_rollover_valid,
-        prev_slot_close as _logic_prev_slot_close,
+        prev_slot_values as _logic_prev_slot_values,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -125,7 +125,7 @@ except Exception:
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         night_rollover_valid as _logic_night_rollover_valid,
-        prev_slot_close as _logic_prev_slot_close,
+        prev_slot_values as _logic_prev_slot_values,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -5310,15 +5310,44 @@ class ClockWindow(QWidget):
         threading.Thread(target=_run, daemon=True).start()
 
     def _fetch_gold_candles(self):
-        """Gate XAUT/USDT 5 分钟 K 线（最近约 33 小时），用于回补休市日各时点金价；失败返回 []。"""
+        """Gate XAUT/USDT 5 分钟 K 线（最近约 83 小时），用于回补休市日各时点金价，也够回看上一交易日；失败返回 []。"""
         try:
             data = self._get_json("https://api.gateio.ws/api/v4/spot/candlesticks",
-                                  {"currency_pair": "XAUT_USDT", "interval": "5m", "limit": 400},
+                                  {"currency_pair": "XAUT_USDT", "interval": "5m", "limit": 1000},
                                   {"User-Agent": "Mozilla/5.0"}, self.T_CLOSED_REF)
             return data if isinstance(data, list) else []
         except Exception as e:
             log_error(e, "RefSlotCandles")
             return []
+
+    def _ref_slot_file(self):
+        return os.path.join(CONFIG_DIR, "ref_slots.json")
+
+    def _load_ref_slot_book(self):
+        """读已落盘的时点价本子：{day, gold, ag, prev:{day,gold,ag}}，供跨天/重启后取上一交易日占位值。"""
+        try:
+            with open(self._ref_slot_file(), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_ref_slot_book(self, day, gold, ag, prev=None):
+        """落盘当天各时点金/银价；prev 不传时自动沿用（或换天时把前一天整本腾到 prev）。"""
+        try:
+            cur = self._load_ref_slot_book()
+            if prev is None:
+                prev = cur.get("prev") or {}
+                if cur.get("day") and cur.get("day") != day and cur.get("gold"):
+                    prev = {"day": cur.get("day"), "gold": cur.get("gold") or {}, "ag": cur.get("ag") or {}}
+            data = {"day": day, "gold": dict(gold or {}), "ag": dict(ag or {}), "prev": prev or {}}
+            path = self._ref_slot_file()
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception as e:
+            log_error(e, "RefSlotSave")
 
     def _fill_ref_slots(self, now):
         """休市日把已到时点的金价补进快照格：金取 XAUT 该时点开盘价折元/克，银 = 金 ÷ 金银比。"""
@@ -5341,6 +5370,32 @@ class ClockWindow(QWidget):
                 _usd[s] = v
         _store.update({"day": _today, "usd": _usd, "fx": _fx})
         self._ref_slot_vals = _store
+        try:
+            _g, _a, _r, _asof = self._ref_slot_now_values()[:4]
+            _book = self._load_ref_slot_book()
+            _prev = _book.get("prev") or {}
+            try:
+                _pd = _logic_prev_trading_day(now.date(), lambda d: self._is_market_holiday(d, "AG"))
+            except Exception:
+                _pd = None
+            _pd_s = _pd.strftime("%Y-%m-%d") if _pd else ""
+            if _pd_s and (_prev.get("day") != _pd_s or not _prev.get("gold")):
+                # 本子还没有上一交易日的价：按 K 线回补一次（金取该时点开盘价，银用当日金银比推算）
+                _pg, _pa = {}, {}
+                for s in self.SNAP_SLOTS:
+                    u = _logic_candle_open_at(_rows, _pd_s, s) if _pd_s else 0
+                    g = _logic_cny_per_gram(u, _fx) if u else 0
+                    if g:
+                        _pg[s] = g
+                        a = _logic_ratio_implied_cny_per_gram(g, _r)
+                        if a:
+                            _pa[s] = a
+                if _pg:
+                    _prev = {"day": _pd_s, "gold": _pg, "ag": _pa}
+            if _g:
+                self._save_ref_slot_book(_today, _g, _a, _prev)
+        except Exception as e:
+            log_error(e, "RefSlotSave")
 
     def _maybe_fill_ref_slots(self, now):
         """休市日按 60 秒节流，把还没补的时点价补上；盘内不跑（盘内银格本来就有成交价）。"""
@@ -5397,7 +5452,11 @@ class ClockWindow(QWidget):
                 a = _logic_ratio_implied_cny_per_gram(g, _ratio)
                 if a:
                     _ag[s] = a
-        return _gold, _ag, _ratio, _asof
+        # 上一交易日整本（金/银 元每克）用于未到点的格占位，到点再用当天值替换
+        _prev = (self._load_ref_slot_book().get("prev") or {})
+        return (_gold, _ag, _ratio, _asof,
+                dict(_prev.get("gold") or {}), dict(_prev.get("ag") or {}),
+                str(_prev.get("day") or ""))
 
     def _ref_slot_now(self, hhmm):
         try:
@@ -6805,8 +6864,9 @@ class ClockWindow(QWidget):
             return (f'<td width="{_lbl_w}" valign="middle" style="font-size: 10px; font-weight: bold; color: {_m}; '
                     f'padding: 6px 0 6px 2px; white-space: nowrap; {b_style}">{txt}{sub_html}</td>')
 
-        def _snap_cells(refs, dec, has_top_border=True, prev_close=None):
+        def _snap_cells(refs, dec, has_top_border=True, prev_vals=None):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            prev_vals = prev_vals or {}
             cells = []
             # 先解析各槽位原始有效快照价（缺失记 None，不做前向填充），供环比基准使用
             raw = []
@@ -6820,12 +6880,11 @@ class ClockWindow(QWidget):
                     p = None
                 raw.append(p)
             for i, s in enumerate(self.SNAP_SLOTS):
-                # 界面口径：时点已到且当日已采到收盘价才显示；未到或缺值显 --，不沿用昨天/上一时点残留
+                # 当日已采到该时点价就用当天的；没采到先用上一交易日同时点价占位（灰色），到点自动替换
                 price = _logic_snap_cell_value(s, _hhmm, raw[i])
                 grey_prev = False
-                if price is None and prev_close and s == "15:00":
-                    # 休市日：15:00 格显示上一交易日日盘收盘，灰色、不参与环比
-                    price, grey_prev = prev_close, True
+                if price is None and prev_vals.get(s):
+                    price, grey_prev = prev_vals[s], True
                 if price is None:
                     txt, cl = "--", _m
                 elif grey_prev:
@@ -6848,26 +6907,29 @@ class ClockWindow(QWidget):
                 )
             return "".join(cells)
 
-        def _snap_row(refs, d_obj, label, has_top_border=True, prev_close=None, sub=""):
+        def _snap_row(refs, d_obj, label, has_top_border=True, prev_vals=None, sub=""):
             dec = _dec_of(d_obj)
-            return (f'<tr>{_lbl_cell(label, has_top_border, sub if prev_close else "")}'
-                    f'{_snap_cells(refs, dec, has_top_border, prev_close)}</tr>')
+            return (f'<tr>{_lbl_cell(label, has_top_border, sub if prev_vals else "")}'
+                    f'{_snap_cells(refs, dec, has_top_border, prev_vals)}</tr>')
 
-        def _ref_cells(vals, dec, has_top_border=True):
-            """休市参考格：到点且有值才显示，未到点或被拉空显 --；相邻时点环比涨红跌绿。"""
+        def _ref_cells(vals, dec, has_top_border=True, prev_vals=None):
+            """休市参考格：到点的格用当天值（环比涨红跌绿），未到点先用上一交易日同时点价灰色占位。"""
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            prev_vals = prev_vals or {}
             cells, prev = [], None
             for s in self.SNAP_SLOTS:
                 v = (vals or {}).get(s)
                 hit = v is not None and _logic_slot_passed(s, _hhmm)
-                if not hit:
-                    txt, cl = "--", _m
-                else:
+                if hit:
                     txt = f"{v:.{dec}f}"
                     if prev:
                         cl = AR_UP if v > prev else (AR_DOWN if v < prev else _t)
                     else:
                         cl = _t
+                elif prev_vals.get(s):
+                    txt, cl = f"{prev_vals[s]:.{dec}f}", _m
+                else:
+                    txt, cl = "--", _m
                 cells.append(
                     f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{txt}</a></td>'
                 )
@@ -6875,8 +6937,9 @@ class ClockWindow(QWidget):
                     prev = v
             return "".join(cells)
 
-        def _ref_row(vals, label, dec, has_top_border):
-            return f'<tr>{_lbl_cell(label, has_top_border)}{_ref_cells(vals, dec, has_top_border)}</tr>'
+        def _ref_row(vals, label, dec, has_top_border, prev_vals=None, sub=""):
+            return (f'<tr>{_lbl_cell(label, has_top_border, sub if prev_vals else "")}'
+                    f'{_ref_cells(vals, dec, has_top_border, prev_vals)}</tr>')
 
         _slot_heads = (
             f'<td width="{_lbl_w}" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 0 5px 2px; '
@@ -6899,23 +6962,21 @@ class ClockWindow(QWidget):
         )
 
         snap_header = f'<tr>{_slot_heads}</tr>'
-        # 休市日：沪银/伦敦银两行在 15:00 格补上一交易日日盘收盘，并标出定格日，别留一整天短横线
+        # 休市日：未到点/未采到的格先用上一交易日同时点价灰色占位，到点再换当天值，别留一整天短横线
         try:
             _in_closed = _logic_closed_ref_needed(_dt.weekday(), self._is_market_holiday(_dt.date(), "AG"))
         except Exception:
             _in_closed = False
-        _prev_sub, _ag_prev, _xag_prev = "", None, None
+        _prev_sub, _ag_prev, _xag_prev = "", {}, {}
         if _in_closed:
             try:
                 _pd = _logic_prev_trading_day(_dt.date(), lambda d: self._is_market_holiday(d, "AG"))
-                _prev_sub = "%s 收盘价" % _pd.strftime("%m-%d") if _pd else "上一交易日收盘价"
+                _prev_sub = "%s 时点价" % _pd.strftime("%m-%d") if _pd else "上一交易日时点价"
+                _yday = (_dt - datetime.timedelta(days=1)).date()
+                _ag_prev = _logic_prev_slot_values(getattr(self, "ag_refs", {}), _pd, _yday)
+                _xag_prev = _logic_prev_slot_values(getattr(self, "xag_refs", {}), _pd, _yday)
             except Exception:
-                _prev_sub = "上一交易日收盘价"
-            try:
-                _ag_prev = _logic_prev_slot_close(getattr(self, "ag_refs", {}), None)
-                _xag_prev = _logic_prev_slot_close(getattr(self, "xag_refs", {}), None)
-            except Exception:
-                _ag_prev, _xag_prev = None, None
+                _prev_sub, _ag_prev, _xag_prev = "", {}, {}
         snap_rows = (
             snap_header +
             _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False, _ag_prev, _prev_sub) +
@@ -6929,9 +6990,13 @@ class ClockWindow(QWidget):
             _cr = getattr(self, "_closed_ref", None) or {}
             if _cr and _logic_closed_ref_needed(_dt.weekday(),
                                                 self._is_market_holiday(_dt.date(), "AG")):
-                _gold_vals, _ag_vals, _ratio, _asof = self._ref_slot_now_values()
-                _ref_rows = (_ref_row(_gold_vals, "金", 2, True) +
-                             _ref_row(_ag_vals, "银", 3, False))
+                (_gold_vals, _ag_vals, _ratio, _asof,
+                 _prev_gold, _prev_ag, _prev_day) = self._ref_slot_now_values()
+                _g_prev = {s: v for s, v in (_prev_gold or {}).items() if s in self.SNAP_SLOTS}
+                _a_prev = {s: v for s, v in (_prev_ag or {}).items() if s in self.SNAP_SLOTS}
+                _ref_sub = ("%s 时点价" % _prev_day[5:]) if _prev_day else ""
+                _ref_rows = (_ref_row(_gold_vals, "金", 2, True, _g_prev, _ref_sub) +
+                             _ref_row(_ag_vals, "银", 3, False, _a_prev, _ref_sub))
                 _sub = _logic_closed_ref_sub_line(_ratio, _asof, str(_cr.get("when") or ""))
                 closed_ref_html = (
                     f'<tr><td colspan="6" align="center" style="font-size: 9px; color: {_m}; '

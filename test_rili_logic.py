@@ -291,14 +291,22 @@ check("夜盘延续判定回调异常时保持原判定",
       L.night_rollover_valid(datetime.date(2026, 12, 26),
                              lambda d: (_ for _ in ()).throw(ValueError())) is True)
 
-# 休市日沪银/伦敦银行：15:00 格补上一交易日收盘
-_refs = {"15:00": {"price": 10132.0, "date": "2026-12-31"}, "09:00": {"price": 9591.0, "date": "2026-12-31"}}
-check("上一交易日收盘取得到", L.prev_slot_close(_refs, datetime.date(2026, 12, 31)) == 10132.0)
-check("缺 15:00 时返回 None", L.prev_slot_close({"09:00": {"price": 9591.0}}, None) is None)
-check("空 refs 返回 None", L.prev_slot_close({}, None) is None)
-check("None refs 返回 None", L.prev_slot_close(None, None) is None)
-check("价格非法返回 None", L.prev_slot_close({"15:00": {"price": "abc"}}, None) is None)
-check("零价不算收盘", L.prev_slot_close({"15:00": {"price": 0}}, None) is None)
+# 休市日未到点的格用上一交易日同时点价占位
+_refs = {"15:00": {"price": 10132.0, "date": "2026-12-31"}, "09:00": {"price": 9591.0, "date": "2026-12-31"},
+         "21:00": {"price": 10040.0, "date": "2026-12-29"}, "02:30": {"price": 0, "date": "2026-12-31"},
+         "11:30": {"price": 41.821, "date": "2027-01-01"}}
+_v = L.prev_slot_values(_refs, datetime.date(2026, 12, 31))
+check("上一交易日时点价只收该日", _v == {"15:00": 10132.0, "09:00": 9591.0})
+check("过期时点不混入", "21:00" not in _v)
+check("零价时点不混入", "02:30" not in _v)
+_v2 = L.prev_slot_values(_refs, datetime.date(2026, 12, 31), datetime.date(2027, 1, 1))
+check("沿用写入的休市日价可占位", _v2.get("11:30") == 41.821)
+check("放宽后仍不混过期时点", "21:00" not in _v2)
+check("空 refs 返回空 dict", L.prev_slot_values({}, datetime.date(2026, 12, 31)) == {})
+check("None refs 返回空 dict", L.prev_slot_values(None, datetime.date(2026, 12, 31)) == {})
+check("上一交易日为 None 返回空 dict", L.prev_slot_values(_refs, None) == {})
+check("价格非法跳过", L.prev_slot_values({"15:00": {"price": "abc", "date": "2026-12-31"}},
+                                         datetime.date(2026, 12, 31)) == {})
 
 # 休市参考价副行：只留一眼能读的几个词，时间和来源细节不铺开
 check("副行含比值与收盘日",
