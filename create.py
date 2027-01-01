@@ -59,6 +59,7 @@ try:
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         night_rollover_valid as _logic_night_rollover_valid,
+        prev_slot_close as _logic_prev_slot_close,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -124,6 +125,7 @@ except Exception:
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         night_rollover_valid as _logic_night_rollover_valid,
+        prev_slot_close as _logic_prev_slot_close,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
@@ -6796,12 +6798,14 @@ class ClockWindow(QWidget):
 
         _lbl_w, _slot_w = "17%", "16.6%"
 
-        def _lbl_cell(txt, has_top_border=True):
+        def _lbl_cell(txt, has_top_border=True, sub=""):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            sub_html = (f'<br><span style="font-size:9px; font-weight: normal; color: {_m};">{sub}</span>'
+                        if sub else "")
             return (f'<td width="{_lbl_w}" valign="middle" style="font-size: 10px; font-weight: bold; color: {_m}; '
-                    f'padding: 6px 0 6px 2px; white-space: nowrap; {b_style}">{txt}</td>')
+                    f'padding: 6px 0 6px 2px; white-space: nowrap; {b_style}">{txt}{sub_html}</td>')
 
-        def _snap_cells(refs, dec, has_top_border=True):
+        def _snap_cells(refs, dec, has_top_border=True, prev_close=None):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             cells = []
             # 先解析各槽位原始有效快照价（缺失记 None，不做前向填充），供环比基准使用
@@ -6818,8 +6822,14 @@ class ClockWindow(QWidget):
             for i, s in enumerate(self.SNAP_SLOTS):
                 # 界面口径：时点已到且当日已采到收盘价才显示；未到或缺值显 --，不沿用昨天/上一时点残留
                 price = _logic_snap_cell_value(s, _hhmm, raw[i])
+                grey_prev = False
+                if price is None and prev_close and s == "15:00":
+                    # 休市日：15:00 格显示上一交易日日盘收盘，灰色、不参与环比
+                    price, grey_prev = prev_close, True
                 if price is None:
                     txt, cl = "--", _m
+                elif grey_prev:
+                    txt, cl = f"{price:.{dec}f}", _m
                 else:
                     txt = f"{price:.{dec}f}"
                     # 相邻时点环比：02:30 对上一交易日 21:00，其余依次对上一时点；涨红跌绿，平/无基准原色
@@ -6838,9 +6848,10 @@ class ClockWindow(QWidget):
                 )
             return "".join(cells)
 
-        def _snap_row(refs, d_obj, label, has_top_border=True):
+        def _snap_row(refs, d_obj, label, has_top_border=True, prev_close=None, sub=""):
             dec = _dec_of(d_obj)
-            return f'<tr>{_lbl_cell(label, has_top_border)}{_snap_cells(refs, dec, has_top_border)}</tr>'
+            return (f'<tr>{_lbl_cell(label, has_top_border, sub if prev_close else "")}'
+                    f'{_snap_cells(refs, dec, has_top_border, prev_close)}</tr>')
 
         def _ref_cells(vals, dec, has_top_border=True):
             """休市参考格：到点且有值才显示，未到点或被拉空显 --；相邻时点环比涨红跌绿。"""
@@ -6888,10 +6899,27 @@ class ClockWindow(QWidget):
         )
 
         snap_header = f'<tr>{_slot_heads}</tr>'
+        # 休市日：沪银/伦敦银两行在 15:00 格补上一交易日日盘收盘，并标出定格日，别留一整天短横线
+        try:
+            _in_closed = _logic_closed_ref_needed(_dt.weekday(), self._is_market_holiday(_dt.date(), "AG"))
+        except Exception:
+            _in_closed = False
+        _prev_sub, _ag_prev, _xag_prev = "", None, None
+        if _in_closed:
+            try:
+                _pd = _logic_prev_trading_day(_dt.date(), lambda d: self._is_market_holiday(d, "AG"))
+                _prev_sub = "%s 收盘价" % _pd.strftime("%m-%d") if _pd else "上一交易日收盘价"
+            except Exception:
+                _prev_sub = "上一交易日收盘价"
+            try:
+                _ag_prev = _logic_prev_slot_close(getattr(self, "ag_refs", {}), None)
+                _xag_prev = _logic_prev_slot_close(getattr(self, "xag_refs", {}), None)
+            except Exception:
+                _ag_prev, _xag_prev = None, None
         snap_rows = (
             snap_header +
-            _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False) +
-            _snap_row(getattr(self, "xag_refs", {}), d_xag, "伦敦银", True)
+            _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False, _ag_prev, _prev_sub) +
+            _snap_row(getattr(self, "xag_refs", {}), d_xag, "伦敦银", True, _xag_prev, _prev_sub)
         )
 
         # 休市/周末补两行：金（24h 代币价）、银（金 ÷ 金银比推算），每个时点一格，与上面快照格对齐

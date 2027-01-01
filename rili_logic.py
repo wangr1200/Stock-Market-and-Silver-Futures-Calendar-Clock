@@ -682,6 +682,19 @@ def night_rollover_valid(day, is_holiday):
     return True
 
 
+def prev_slot_close(refs, prev_day, slot="15:00"):
+    """休市日用的"上一交易日收盘"：取 refs 里该时点最后写入的价格，无有效值返回 None。
+
+    休市日不会有新成交，refs 里 15:00 留下的是上一交易日日盘收盘价（可能被休市日的
+    沿用写入带上了当天日期，所以这里只看价格是否有效，日期由调用方按交易日推算并标注）。"""
+    cur = (refs or {}).get(slot) or {}
+    try:
+        p = float(cur.get("price"))
+    except Exception:
+        return None
+    return p if p > 0 else None
+
+
 # ---------------------------------------------------------------- 新鲜度
 def freshness_status(age_sec, market_open=True,
                      fresh_max=FRESH_MAX_AGE, delayed_max=DELAYED_MAX_AGE):

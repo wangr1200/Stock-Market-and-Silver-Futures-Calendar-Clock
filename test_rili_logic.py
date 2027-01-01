@@ -291,6 +291,15 @@ check("夜盘延续判定回调异常时保持原判定",
       L.night_rollover_valid(datetime.date(2026, 12, 26),
                              lambda d: (_ for _ in ()).throw(ValueError())) is True)
 
+# 休市日沪银/伦敦银行：15:00 格补上一交易日收盘
+_refs = {"15:00": {"price": 10132.0, "date": "2026-12-31"}, "09:00": {"price": 9591.0, "date": "2026-12-31"}}
+check("上一交易日收盘取得到", L.prev_slot_close(_refs, datetime.date(2026, 12, 31)) == 10132.0)
+check("缺 15:00 时返回 None", L.prev_slot_close({"09:00": {"price": 9591.0}}, None) is None)
+check("空 refs 返回 None", L.prev_slot_close({}, None) is None)
+check("None refs 返回 None", L.prev_slot_close(None, None) is None)
+check("价格非法返回 None", L.prev_slot_close({"15:00": {"price": "abc"}}, None) is None)
+check("零价不算收盘", L.prev_slot_close({"15:00": {"price": 0}}, None) is None)
+
 # 休市参考价副行：只留一眼能读的几个词，时间和来源细节不铺开
 check("副行含比值与收盘日",
       L.closed_ref_sub_line(84.68, "12-31", "01-01 22:03")
