@@ -682,17 +682,28 @@ def night_rollover_valid(day, is_holiday):
     return True
 
 
-def prev_slot_close(refs, prev_day, slot="15:00"):
-    """休市日用的"上一交易日收盘"：取 refs 里该时点最后写入的价格，无有效值返回 None。
+def prev_slot_values(refs, prev_day, max_day=None):
+    """上一交易日各时点的价格 {slot: price}，供休市日未到点的格占位显示。
 
-    休市日不会有新成交，refs 里 15:00 留下的是上一交易日日盘收盘价（可能被休市日的
-    沿用写入带上了当天日期，所以这里只看价格是否有效，日期由调用方按交易日推算并标注）。"""
-    cur = (refs or {}).get(slot) or {}
-    try:
-        p = float(cur.get("price"))
-    except Exception:
-        return None
-    return p if p > 0 else None
+    日期取 [prev_day, max_day] 这段：休市日行情源的沿用写入会把上一交易日的价打成休市日当天的日期
+    （如元旦当天仍写 01-01），只认 prev_day 会把整行拉空，所以把"上一交易日~昨天"都算进来；
+    max_day 缺省等于 prev_day（只认那一天），传昨天即兼容沿用写入。"""
+    out = {}
+    if not refs or prev_day is None:
+        return out
+    lo = str(prev_day)[:10]
+    hi = str(max_day or prev_day)[:10]
+    for sl, cur in (refs or {}).items():
+        try:
+            d = str((cur or {}).get("date") or "")[:10]
+            if not d or d < lo or d > hi:
+                continue
+            p = float((cur or {}).get("price"))
+        except Exception:
+            continue
+        if p > 0:
+            out[sl] = p
+    return out
 
 
 # ---------------------------------------------------------------- 新鲜度
