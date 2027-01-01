@@ -62,6 +62,8 @@ try:
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
         ratio_with_asof as _logic_ratio_with_asof,
+        candle_open_at as _logic_candle_open_at,
+        slot_passed as _logic_slot_passed,
         slot_minutes_elapsed as _logic_slot_minutes_elapsed,
         slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
@@ -124,6 +126,8 @@ except Exception:
         gold_silver_ratio as _logic_gold_silver_ratio,
         ratio_implied_cny_per_gram as _logic_ratio_implied_cny_per_gram,
         ratio_with_asof as _logic_ratio_with_asof,
+        candle_open_at as _logic_candle_open_at,
+        slot_passed as _logic_slot_passed,
         slot_minutes_elapsed as _logic_slot_minutes_elapsed,
         slot_price_needs_review as _logic_slot_price_needs_review,
         freshness_status as _freshness_status,
@@ -5178,16 +5182,27 @@ class ClockWindow(QWidget):
     # Gate 与新浪日线都在墙外，2.5s 的行情超时连 TLS 握手都过不去，这里单独放宽
     T_CLOSED_REF = 8.0
 
+    def _get_json(self, url, params, headers, timeout):
+        """带一次重试的 JSON 拉取：Gate 走境外线路常被掐 TLS 握手（SSLEOF），单发会误报拉取失败。"""
+        last = None
+        for _ in range(2):
+            try:
+                return http().get(url, params=params,
+                                  headers=dict(headers, Connection="close"),
+                                  proxies=_SINA_PROXIES, timeout=timeout).json()
+            except Exception as e:
+                last = e
+        raise last
+
     def _fetch_closed_ref_sync(self):
         """取盘外参考金价：Gate PAXG/USDT 成交价 + 新浪在岸汇率，折算人民币元/克；失败返回 None。
 
         PAXG 是 1 金衡盎司实物金凭证，周末/节假日仍 24h 撮合，是休市期间还能变动的公开价。
         它属于代币成交价，只给界面看，不写快照、不进基准、不碰台账。"""
         try:
-            tk = http().get("https://api.gateio.ws/api/v4/spot/tickers",
-                            params={"currency_pair": "PAXG_USDT"},
-                            headers={"User-Agent": "Mozilla/5.0"},
-                            proxies=_SINA_PROXIES, timeout=self.T_CLOSED_REF).json()
+            tk = self._get_json("https://api.gateio.ws/api/v4/spot/tickers",
+                                {"currency_pair": "PAXG_USDT"},
+                                {"User-Agent": "Mozilla/5.0"}, self.T_CLOSED_REF)
             usd = 0.0
             if isinstance(tk, list) and tk:
                 usd = safe_float((tk[0] or {}).get("last"), 0.0)
@@ -5289,6 +5304,96 @@ class ClockWindow(QWidget):
                 self._ratio_busy = False
 
         threading.Thread(target=_run, daemon=True).start()
+
+    def _fetch_paxg_candles(self):
+        """Gate PAXG/USDT 5 分钟 K 线（最近约 33 小时），用于回补休市日各时点金价；失败返回 []。"""
+        try:
+            data = self._get_json("https://api.gateio.ws/api/v4/spot/candlesticks",
+                                  {"currency_pair": "PAXG_USDT", "interval": "5m", "limit": 400},
+                                  {"User-Agent": "Mozilla/5.0"}, self.T_CLOSED_REF)
+            return data if isinstance(data, list) else []
+        except Exception as e:
+            log_error(e, "RefSlotCandles")
+            return []
+
+    def _fill_ref_slots(self, now):
+        """休市日把已到时点的金价补进快照格：金取 PAXG 该时点开盘价折元/克，银 = 金 ÷ 金银比。"""
+        _today = now.strftime("%Y-%m-%d")
+        _store = getattr(self, "_ref_slot_vals", None) or {}
+        if _store.get("day") != _today:
+            _store = {"day": _today, "usd": {}, "fx": 0.0}
+        _fx = float((getattr(self, "_closed_ref", None) or {}).get("fx") or 0) or _store.get("fx") or 0.0
+        _need = [s for s in self.SNAP_SLOTS
+                 if _logic_slot_passed(s, now.strftime("%H:%M")) and s not in (_store.get("usd") or {})]
+        if not _need:
+            return
+        _rows = self._fetch_paxg_candles()
+        if not _rows:
+            return
+        _usd = dict(_store.get("usd") or {})
+        for s in _need:
+            v = _logic_candle_open_at(_rows, _today, s)
+            if v:
+                _usd[s] = v
+        _store.update({"day": _today, "usd": _usd, "fx": _fx})
+        self._ref_slot_vals = _store
+
+    def _maybe_fill_ref_slots(self, now):
+        """休市日按 60 秒节流，把还没补的时点价补上；盘内不跑（盘内银格本来就有成交价）。"""
+        try:
+            if not _logic_closed_ref_needed(now.weekday(), self._is_market_holiday(now.date(), "AG")):
+                return
+            if not (getattr(self, "_closed_ref", None) or {}):
+                return
+            if getattr(self, "_ref_slot_busy", False):
+                return
+            if time.time() - float(getattr(self, "_ref_slot_ts", 0) or 0) < self.CLOSED_REF_REFRESH_SEC:
+                return
+        except Exception:
+            return
+        self._ref_slot_ts = time.time()
+        self._ref_slot_busy = True
+
+        def _run():
+            try:
+                self._fill_ref_slots(now)
+            except Exception as e:
+                log_error(e, "RefSlotFill")
+            finally:
+                self._ref_slot_busy = False
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _ref_slot_now_values(self):
+        """当前时点应显示的金/银（元/克）字典，供快照格渲染；含金银比与收盘日。"""
+        _store = getattr(self, "_ref_slot_vals", None) or {}
+        _usd = _store.get("usd") or {}
+        _fx = float(_store.get("fx") or 0) or float(
+            (getattr(self, "_closed_ref", None) or {}).get("fx") or 0)
+        _rc = getattr(self, "_ratio_cache", None) or {}
+        _ratio = _rc.get("ratio") or 0
+        _asof = str(_rc.get("asof") or "")
+        if not _ratio:
+            _ratio = _logic_gold_silver_ratio(
+                (getattr(self, "xau_data", {}) or {}).get("price"),
+                (getattr(self, "xag_data", {}) or {}).get("price")) or 0
+        if _ratio and not _asof:
+            # 比值不是从日线缓存来的，就按休市日历回推最近交易日，别让说明失去出处
+            try:
+                _ptd = _logic_prev_trading_day(now_cn().date(),
+                                               lambda d: self._is_market_holiday(d, "AG"))
+                _asof = _ptd.strftime("%m-%d") if _ptd else ""
+            except Exception:
+                _asof = ""
+        _gold, _ag = {}, {}
+        for s, u in _usd.items():
+            g = _logic_cny_per_gram(u, _fx)
+            if g:
+                _gold[s] = g
+                a = _logic_ratio_implied_cny_per_gram(g, _ratio)
+                if a:
+                    _ag[s] = a
+        return _gold, _ag, _ratio, _asof
 
     def _ref_slot_now(self, hhmm):
         try:
@@ -6687,6 +6792,13 @@ class ClockWindow(QWidget):
                 '</tr>'
             )
 
+        _lbl_w, _slot_w = "17%", "16.6%"
+
+        def _lbl_cell(txt, has_top_border=True):
+            b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            return (f'<td width="{_lbl_w}" valign="middle" style="font-size: 10px; font-weight: bold; color: {_m}; '
+                    f'padding: 6px 0 6px 2px; white-space: nowrap; {b_style}">{txt}</td>')
+
         def _snap_cells(refs, dec, has_top_border=True):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             cells = []
@@ -6720,16 +6832,44 @@ class ClockWindow(QWidget):
                     else:
                         cl = _t
                 cells.append(
-                    f'<td width="20%" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 2px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a></td>'
+                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{"--" if txt == "--" else txt}</a></td>'
                 )
             return "".join(cells)
 
-        def _snap_row(refs, d_obj, has_top_border=True):
+        def _snap_row(refs, d_obj, label, has_top_border=True):
             dec = _dec_of(d_obj)
-            return f'<tr>{_snap_cells(refs, dec, has_top_border)}</tr>'
+            return f'<tr>{_lbl_cell(label, has_top_border)}{_snap_cells(refs, dec, has_top_border)}</tr>'
 
-        _slot_heads = "".join(
-            f'<td width="20%" align="center" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 2px 5px 2px; border-bottom: 1px solid {_bd};">{s}</td>'
+        def _ref_cells(vals, dec, has_top_border=True):
+            """休市参考格：到点且有值才显示，未到点或被拉空显 --；相邻时点环比涨红跌绿。"""
+            b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
+            cells, prev = [], None
+            for s in self.SNAP_SLOTS:
+                v = (vals or {}).get(s)
+                hit = v is not None and _logic_slot_passed(s, _hhmm)
+                if not hit:
+                    txt, cl = "--", _m
+                else:
+                    txt = f"{v:.{dec}f}"
+                    if prev:
+                        cl = AR_UP if v > prev else (AR_DOWN if v < prev else _t)
+                    else:
+                        cl = _t
+                cells.append(
+                    f'<td width="{_slot_w}" align="center" valign="middle" style="font-size: 12px; font-weight: bold; color: {cl}; padding: 6px 1px; white-space: nowrap; {b_style}"><a>{txt}</a></td>'
+                )
+                if hit:
+                    prev = v
+            return "".join(cells)
+
+        def _ref_row(vals, label, dec, has_top_border):
+            return f'<tr>{_lbl_cell(label, has_top_border)}{_ref_cells(vals, dec, has_top_border)}</tr>'
+
+        _slot_heads = (
+            f'<td width="{_lbl_w}" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 0 5px 2px; '
+            f'border-bottom: 1px solid {_bd};">时点</td>'
+        ) + "".join(
+            f'<td width="{_slot_w}" align="center" style="font-size: 10px; font-weight: bold; color: {_m}; padding: 3px 1px 5px 1px; border-bottom: 1px solid {_bd};">{s}</td>'
             for s in self.SNAP_SLOTS
         )
         main_header = (
@@ -6748,71 +6888,42 @@ class ClockWindow(QWidget):
         snap_header = f'<tr>{_slot_heads}</tr>'
         snap_rows = (
             snap_header +
-            _snap_row(getattr(self, "ag_refs", {}), d_ag, False) +
-            _snap_row(getattr(self, "xag_refs", {}), d_xag, True)
+            _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False) +
+            _snap_row(getattr(self, "xag_refs", {}), d_xag, "伦敦银", True)
         )
 
-        # 休市参考行：金有 24h 代币报价，银只能由金 ÷ 金银比推算；两行排开，主看数字，细节在副行
+        # 休市/周末补两行：金（24h 代币价）、银（金 ÷ 金银比推算），每个时点一格，与上面快照格对齐
+        _ref_rows = ""
         closed_ref_html = ""
         try:
             _cr = getattr(self, "_closed_ref", None) or {}
             if _cr and _logic_closed_ref_needed(_dt.weekday(),
                                                 self._is_market_holiday(_dt.date(), "AG")):
-                _when = str(_cr.get("when") or "")
-                _gold_gram = _logic_cny_per_gram(_cr.get("usd"), _cr.get("fx"))
-                if _gold_gram:
-                    # 比值优先用日线缓存（每天刷一次、带自己的收盘日），缓存没有才退回现价相除
-                    _rc = getattr(self, "_ratio_cache", None) or {}
-                    _ratio, _asof = 0, ""
-                    if _rc.get("ratio"):
-                        _ratio = _rc.get("ratio") or 0
-                        _asof = str(_rc.get("asof") or "")
-                    else:
-                        _ratio = _logic_gold_silver_ratio(
-                            (getattr(self, "xau_data", {}) or {}).get("price"),
-                            (getattr(self, "xag_data", {}) or {}).get("price"))
-                        _ptd = _logic_prev_trading_day(
-                            _dt.date(), lambda d: self._is_market_holiday(d, "AG"))
-                        _asof = _ptd.strftime("%m-%d") if _ptd else ""
-                    _ag_gram = _logic_ratio_implied_cny_per_gram(_gold_gram, _ratio)
-                    _num = 'font-size: 13px; font-weight: bold;'
-                    _unit = 'font-size: 10px;'
-                    _cells = [
-                        '<span style="%s color: %s;">金</span>'
-                        ' <b style="%s color: %s;">%.2f</b>'
-                        ' <span style="%s color: %s;">元/克</span>'
-                        % (_unit, _m, _num, _m, _gold_gram, _unit, _m)]
-                    if _ag_gram:
-                        _cells.append(
-                            '<span style="%s color: %s;">银</span>'
-                            ' <b style="%s color: %s;">%.2f</b>'
-                            ' <span style="%s color: %s;">元/克</span>'
-                            % (_unit, _m, _num, _m, _ag_gram, _unit, _m))
-                    _sub = _logic_closed_ref_sub_line(_ratio, _asof, _when)
-                    closed_ref_html = (
-                        f'<tr><td colspan="5" align="center" style="padding: 6px 3px 0 3px;">'
-                        f'<span style="font-size: 10px; color: {_m};">休市参考　</span>'
-                        f'{"　　　".join(_cells)}</td></tr>'
-                        f'<tr><td colspan="5" align="center" '
-                        f'style="font-size: 9px; color: {_m}; padding: 1px 3px 4px 3px;">{_sub}</td></tr>'
-                    )
-                    # 汇率、来源这些细节不占版面，放鼠标悬停提示里
-                    self._closed_ref_tip = _logic_closed_ref_line(
-                        "国际金", _cr.get("usd"), _cr.get("fx"),
-                        source=str(_cr.get("src") or ""), when=_when)
-                    if _ag_gram:
-                        self._closed_ref_tip += "\n" + _logic_closed_ref_gram_line(
-                            "白银（推算）", _ag_gram,
-                            detail="金银比 %.1f · %s 收盘" % (_ratio, _asof or "最近交易日"),
-                            note="非成交价")
+                _gold_vals, _ag_vals, _ratio, _asof = self._ref_slot_now_values()
+                _ref_rows = (_ref_row(_gold_vals, "金", 2, True) +
+                             _ref_row(_ag_vals, "银", 3, False))
+                _sub = _logic_closed_ref_sub_line(_ratio, _asof, str(_cr.get("when") or ""))
+                closed_ref_html = (
+                    f'<tr><td colspan="6" align="center" style="font-size: 9px; color: {_m}; '
+                    f'padding: 1px 3px 5px 3px;">{_sub} · 单位 元/克</td></tr>'
+                )
+                # 汇率、来源这些细节不占版面，放鼠标悬停提示里
+                self._closed_ref_tip = _logic_closed_ref_line(
+                    "国际金", _cr.get("usd"), _cr.get("fx"),
+                    source=str(_cr.get("src") or ""), when=str(_cr.get("when") or ""))
+                if _ag_vals:
+                    self._closed_ref_tip += "\n" + _logic_closed_ref_gram_line(
+                        "白银（推算）", list(_ag_vals.values())[-1],
+                        detail="金银比 %.1f · %s 收盘" % (_ratio, _asof or "最近交易日"),
+                        note="非成交价")
         except Exception:
-            closed_ref_html = ""
+            _ref_rows, closed_ref_html = "", ""
 
         _tbl = ('width="100%%" cellspacing="0" cellpadding="0" style="font-family: Consolas, \'Microsoft YaHei\', sans-serif; background-color: transparent; border-collapse: collapse; line-height: 1.25;"')
         # 五时点快照格始终展示（含周末/节假日休市定格价），不再按周末折叠
         html_text = (
             f'<table {_tbl}>{main_rows}</table>'
-            f'<table {_tbl}>{snap_rows}{closed_ref_html}</table>'
+            f'<table {_tbl}>{snap_rows}{_ref_rows}{closed_ref_html}</table>'
         )
         self.silver_board.setText(html_text)
         try:
@@ -7806,6 +7917,7 @@ class ClockWindow(QWidget):
         # 休市期间后台补参考金价（内部按 60 秒节流 + 单线程），盘内自动跳过
         self._maybe_refresh_closed_ref(now)
         self._maybe_refresh_ratio(now)
+        self._maybe_fill_ref_slots(now)
         # 新鲜度状态点随时间变黄/变灰：每 5 秒重渲染行情板（行情回调之外的时间驱动刷新）
         if now.second % 5 == 0 and self.isVisible():
             self.update_silver_board_ui()

@@ -291,6 +291,25 @@ check("副行无收盘日不出现空档",
 check("副行无时间不出现更新字样",
       L.closed_ref_sub_line(84.68, "12-31", "") == "金银比 84.7 · 12-31 收盘推算 · 非盘价")
 
+# 休市日补时点价：5m K 线取该时点那根的开盘价（本地 02:30 = 前一天 18:30 UTC）
+_ts0230 = str(int(datetime.datetime(2026, 12, 31, 18, 30, tzinfo=datetime.timezone.utc).timestamp()))
+_ts0900 = str(int(datetime.datetime(2027, 1, 1, 1, 0, tzinfo=datetime.timezone.utc).timestamp()))
+_bars = [[_ts0230, "0", "3560", "3570", "3540", "3556.29", "1", True],
+         [_ts0900, "0", "3580", "3590", "3570", "3577.03", "1", True]]
+check("K 线取到 02:30 的开盘价", abs(L.candle_open_at(_bars, "2027-01-01", "02:30") - 3556.29) < 1e-6)
+check("K 线取到 09:00 的开盘价", abs(L.candle_open_at(_bars, "2027-01-01", "09:00") - 3577.03) < 1e-6)
+check("没有该时点返回 0", L.candle_open_at(_bars, "2027-01-01", "11:30") == 0.0)
+check("K 线空返回 0", L.candle_open_at([], "2027-01-01", "02:30") == 0.0)
+check("K 线脏行跳过",
+      L.candle_open_at(["x", None, ["bad"], [1, 2]], "2027-01-01", "02:30") == 0.0)
+check("K 线日期非法返回 0", L.candle_open_at(_bars, "not-a-date", "02:30") == 0.0)
+check("K 线时点非法返回 0", L.candle_open_at(_bars, "2027-01-01", "xx") == 0.0)
+check("时点已到", L.slot_passed("02:30", "09:00") is True)
+check("时点当分钟算到", L.slot_passed("09:00", "09:00") is True)
+check("时点未到", L.slot_passed("15:00", "09:00") is False)
+check("时点串非法按未到", L.slot_passed("bad", "09:00") is False)
+
+
 
 # 金银比日线刷新：取金银最近同一交易日收盘，并给出对应的收盘日
 _xau = [{"date": "2026-12-30", "close": "3550"}, {"date": "2026-12-31", "close": "3577.03"}]

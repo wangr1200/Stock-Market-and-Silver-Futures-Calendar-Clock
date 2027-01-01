@@ -598,6 +598,42 @@ def closed_ref_sub_line(ratio, asof, when="", dec=1):
     return " · ".join(parts)
 
 
+def candle_open_at(rows, day, hhmm, tz_hours=8):
+    """从 Gate 现货 K 线里取「本地时点 hhmm 那根 K 线的开盘价」，即该时点瞬时价；取不到返回 0.0。
+
+    Gate 返回行格式 [起始时间戳(UTC 秒), 计价成交额, 收盘, 高, 低, 开盘, 基础成交量, 是否收盘]，
+    时间戳是 K 线起始时刻，所以开盘价正好对应当地时点那一刻。"""
+    d = _as_date(day)
+    if d is None:
+        return 0.0
+    try:
+        hh, mm = [int(x) for x in str(hhmm).split(":")[:2]]
+        target = (datetime.datetime(d.year, d.month, d.day, hh, mm)
+                  - datetime.timedelta(hours=tz_hours))
+        ts = int(target.replace(tzinfo=datetime.timezone.utc).timestamp())
+    except Exception:
+        return 0.0
+    for r in rows or []:
+        if not isinstance(r, (list, tuple)) or len(r) < 6:
+            continue
+        try:
+            if int(float(r[0])) == ts:
+                return safe_float(r[5], 0.0)
+        except Exception:
+            continue
+    return 0.0
+
+
+def slot_passed(hhmm, now_hhmm):
+    """时点 hhmm 是否已到（含当分钟）。用于未到点显 --。"""
+    try:
+        a = int(str(hhmm).split(":")[0]) * 60 + int(str(hhmm).split(":")[1])
+        b = int(str(now_hhmm).split(":")[0]) * 60 + int(str(now_hhmm).split(":")[1])
+    except Exception:
+        return False
+    return b >= a
+
+
 def closed_ref_gram_line(label, gram, detail="", note=CLOSED_REF_NOTE, dec=2):
     """已有元/克值的展示串（金银比推算等派生口径用）；值无效返回空串。"""
     val = safe_float(gram, 0.0)
