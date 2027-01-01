@@ -6864,7 +6864,7 @@ class ClockWindow(QWidget):
             return (f'<td width="{_lbl_w}" valign="middle" style="font-size: 10px; font-weight: bold; color: {_m}; '
                     f'padding: 6px 0 6px 2px; white-space: nowrap; {b_style}">{txt}{sub_html}</td>')
 
-        def _snap_cells(refs, dec, has_top_border=True, prev_vals=None):
+        def _snap_cells(refs, dec, has_top_border=True, prev_vals=None, closed=False):
             b_style = "border-top: 1px solid %s;" % _bd if has_top_border else ""
             prev_vals = prev_vals or {}
             cells = []
@@ -6874,8 +6874,13 @@ class ClockWindow(QWidget):
                 p = None
                 cur = (refs or {}).get(s)
                 try:
-                    if cur and cur.get("price") and self._ref_date_fresh(s, cur, _day, _prev, _hhmm):
-                        p = float(cur["price"])
+                    if cur and cur.get("price"):
+                        if closed:
+                            # 休市日只要今天真采到的；沿用写入的旧值不能冒充今天开盘价，交给「昨」占位
+                            if str(cur.get("date") or "")[:10] == _day:
+                                p = float(cur["price"])
+                        elif self._ref_date_fresh(s, cur, _day, _prev, _hhmm):
+                            p = float(cur["price"])
                 except Exception:
                     p = None
                 raw.append(p)
@@ -6909,10 +6914,10 @@ class ClockWindow(QWidget):
                 )
             return "".join(cells)
 
-        def _snap_row(refs, d_obj, label, has_top_border=True, prev_vals=None, sub=""):
+        def _snap_row(refs, d_obj, label, has_top_border=True, prev_vals=None, sub="", closed=False):
             dec = _dec_of(d_obj)
             return (f'<tr>{_lbl_cell(label, has_top_border, sub if prev_vals else "")}'
-                    f'{_snap_cells(refs, dec, has_top_border, prev_vals)}</tr>')
+                    f'{_snap_cells(refs, dec, has_top_border, prev_vals, closed)}</tr>')
 
         def _ref_cells(vals, dec, has_top_border=True, prev_vals=None):
             """休市参考格：到点的格用当天值（环比涨红跌绿），未到点先用上一交易日同时点价灰色占位。"""
@@ -6983,8 +6988,8 @@ class ClockWindow(QWidget):
                 _prev_sub, _ag_prev, _xag_prev = "", {}, {}
         snap_rows = (
             snap_header +
-            _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False, _ag_prev, _prev_sub) +
-            _snap_row(getattr(self, "xag_refs", {}), d_xag, "伦敦银", True, _xag_prev, _prev_sub)
+            _snap_row(getattr(self, "ag_refs", {}), d_ag, "沪银", False, _ag_prev, _prev_sub, _in_closed) +
+            _snap_row(getattr(self, "xag_refs", {}), d_xag, "伦敦银", True, _xag_prev, _prev_sub, _in_closed)
         )
 
         # 休市/周末补两行：金（24h 代币价）、银（金 ÷ 金银比推算），每个时点一格，与上面快照格对齐
