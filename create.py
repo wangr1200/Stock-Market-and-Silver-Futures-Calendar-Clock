@@ -55,6 +55,7 @@ try:
         pick_slot_close as _logic_pick_slot_close,
         closed_ref_needed as _logic_closed_ref_needed,
         closed_ref_line as _logic_closed_ref_line,
+        closed_ref_sub_line as _logic_closed_ref_sub_line,
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
@@ -116,6 +117,7 @@ except Exception:
         pick_slot_close as _logic_pick_slot_close,
         closed_ref_needed as _logic_closed_ref_needed,
         closed_ref_line as _logic_closed_ref_line,
+        closed_ref_sub_line as _logic_closed_ref_sub_line,
         closed_ref_gram_line as _logic_closed_ref_gram_line,
         prev_trading_day as _logic_prev_trading_day,
         cny_per_gram_from_usd_oz as _logic_cny_per_gram,
@@ -6750,48 +6752,59 @@ class ClockWindow(QWidget):
             _snap_row(getattr(self, "xag_refs", {}), d_xag, True)
         )
 
-        # 休市参考行：银没有能 24h 撮合的公开代理，只有金（PAXG）取得到盘外价，
-        # 所以单列一行写金价，银格仍显 --（确实没成交，不拿别的品种顶数）。
+        # 休市参考行：金有 24h 代币报价，银只能由金 ÷ 金银比推算；两行排开，主看数字，细节在副行
         closed_ref_html = ""
         try:
             _cr = getattr(self, "_closed_ref", None) or {}
             if _cr and _logic_closed_ref_needed(_dt.weekday(),
                                                 self._is_market_holiday(_dt.date(), "AG")):
                 _when = str(_cr.get("when") or "")
-                _parts = []
                 _gold_gram = _logic_cny_per_gram(_cr.get("usd"), _cr.get("fx"))
                 if _gold_gram:
-                    _parts.append(_logic_closed_ref_line(
-                        "休市参考·国际金", _cr.get("usd"), _cr.get("fx"),
-                        source=str(_cr.get("src") or ""), when=_when))
-                    # 银没有能 24h 直接取的公开报价，用 24h 金价 ÷ 最新金银比推算，标注为推算值
                     # 比值优先用日线缓存（每天刷一次、带自己的收盘日），缓存没有才退回现价相除
                     _rc = getattr(self, "_ratio_cache", None) or {}
                     _ratio, _asof = 0, ""
                     if _rc.get("ratio"):
                         _ratio = _rc.get("ratio") or 0
-                        _d = str(_rc.get("asof") or "")
-                        _asof = ("定格于 %s 收盘" % _d) if _d else "定格"
+                        _asof = str(_rc.get("asof") or "")
                     else:
                         _ratio = _logic_gold_silver_ratio(
                             (getattr(self, "xau_data", {}) or {}).get("price"),
                             (getattr(self, "xag_data", {}) or {}).get("price"))
-                        # 休市时比值只可能是最近交易日的收盘值，定格日必须写明，别让人以为是实时比
                         _ptd = _logic_prev_trading_day(
                             _dt.date(), lambda d: self._is_market_holiday(d, "AG"))
-                        _asof = ("定格于 %s 收盘" % _ptd.strftime("%m-%d")) if _ptd else "定格"
+                        _asof = _ptd.strftime("%m-%d") if _ptd else ""
                     _ag_gram = _logic_ratio_implied_cny_per_gram(_gold_gram, _ratio)
+                    _num = 'font-size: 13px; font-weight: bold;'
+                    _unit = 'font-size: 10px;'
+                    _cells = [
+                        '<span style="%s color: %s;">金</span>'
+                        ' <b style="%s color: %s;">%.2f</b>'
+                        ' <span style="%s color: %s;">元/克</span>'
+                        % (_unit, _m, _num, _m, _gold_gram, _unit, _m)]
                     if _ag_gram:
-                        _parts.append(_logic_closed_ref_gram_line(
-                            "休市参考·白银", _ag_gram,
-                            detail="金银比 %.1f %s · 金 %.2f 元/克 · %s 更新"
-                                   % (_ratio, _asof, _gold_gram, _when),
-                            note="金银比推算·非盘价"))
-                if _parts:
+                        _cells.append(
+                            '<span style="%s color: %s;">银</span>'
+                            ' <b style="%s color: %s;">%.2f</b>'
+                            ' <span style="%s color: %s;">元/克</span>'
+                            % (_unit, _m, _num, _m, _ag_gram, _unit, _m))
+                    _sub = _logic_closed_ref_sub_line(_ratio, _asof, _when)
                     closed_ref_html = (
-                        f'<tr><td colspan="5" align="center" style="font-size: 9px; color: {_m}; '
-                        f'padding: 5px 3px 1px 3px;">{"　|　".join(_parts)}</td></tr>'
+                        f'<tr><td colspan="5" align="center" style="padding: 6px 3px 0 3px;">'
+                        f'<span style="font-size: 10px; color: {_m};">休市参考　</span>'
+                        f'{"　　　".join(_cells)}</td></tr>'
+                        f'<tr><td colspan="5" align="center" '
+                        f'style="font-size: 9px; color: {_m}; padding: 1px 3px 4px 3px;">{_sub}</td></tr>'
                     )
+                    # 汇率、来源这些细节不占版面，放鼠标悬停提示里
+                    self._closed_ref_tip = _logic_closed_ref_line(
+                        "国际金", _cr.get("usd"), _cr.get("fx"),
+                        source=str(_cr.get("src") or ""), when=_when)
+                    if _ag_gram:
+                        self._closed_ref_tip += "\n" + _logic_closed_ref_gram_line(
+                            "白银（推算）", _ag_gram,
+                            detail="金银比 %.1f · %s 收盘" % (_ratio, _asof or "最近交易日"),
+                            note="非成交价")
         except Exception:
             closed_ref_html = ""
 
@@ -6803,7 +6816,11 @@ class ClockWindow(QWidget):
         )
         self.silver_board.setText(html_text)
         try:
-            self.silver_board.setToolTip(self._freshness_tooltip())
+            _tip = self._freshness_tooltip()
+            _cr_tip = getattr(self, "_closed_ref_tip", "")
+            if _cr_tip:
+                _tip = _tip + "\n" + _cr_tip + "\n（代币参考价·非盘价，不写快照、不进基准）"
+            self.silver_board.setToolTip(_tip)
         except Exception:
             pass
 
